@@ -16,7 +16,7 @@ signal canvas_clicked(world_pos: Vector2)
 const NodeViewScene := preload("res://scenes/game/node_view.tscn")
 const EdgeViewScene := preload("res://scenes/game/edge_view.tscn")
 
-@export var min_zoom: float = 0.2
+@export var min_zoom: float = 0.05
 @export var max_zoom: float = 3.0
 @export var allow_canvas_click: bool = false
 

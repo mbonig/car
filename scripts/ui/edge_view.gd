@@ -12,36 +12,26 @@ func set_edge_data(e: MapEdge, from_node: MapNode, to_node: MapNode) -> void:
 	queue_redraw()
 
 
-# Determine which line types (long/medium/short) this edge "belongs to" based
-# on the booleans of its two endpoints. A move's path-type comes from the same
-# membership rules in path_type.gd, so the visual matches what the Robber's
-# clue chip would say.
-func _shared_types() -> Array:
-	var types: Array = []
+# Single color per edge: longest classification wins, matching
+# PathType.classify so the visual lines up with the chip the Robber would
+# generate when traversing this edge. "Short" is the catch-all (green).
+func _color() -> Color:
 	if _from.is_long and _to.is_long:
-		types.append(Const.LONG_LINE_COLOR)
+		return Const.LONG_LINE_COLOR
 	if _from.is_medium and _to.is_medium:
-		types.append(Const.MEDIUM_LINE_COLOR)
-	if _from.is_short and _to.is_short:
-		types.append(Const.SHORT_LINE_COLOR)
-	if types.is_empty():
-		types.append(Color(0.4, 0.4, 0.4))
-	return types
+		return Const.MEDIUM_LINE_COLOR
+	return Const.SHORT_LINE_COLOR
 
 
 func _draw() -> void:
 	if _from == null or _to == null:
 		return
-	var colors := _shared_types()
-	var base_width: float = 6.0
-	# Layer multiple strokes for a node pair sharing multiple line types.
-	for i in colors.size():
-		var w: float = base_width - i * 2.0
-		var c: Color = colors[i]
-		if _edge.is_bezier and _edge.control_points.size() > 0:
-			_draw_bezier(c, w)
-		else:
-			draw_line(_from.position, _to.position, c, max(w, 1.5))
+	var c: Color = _color()
+	var w: float = 6.0
+	if _edge.is_bezier and _edge.control_points.size() > 0:
+		_draw_bezier(c, w)
+	else:
+		draw_line(_from.position, _to.position, c, w)
 
 
 func _draw_bezier(c: Color, w: float) -> void:

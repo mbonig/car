@@ -19,7 +19,8 @@ func _ready() -> void:
 	_editor_btn.pressed.connect(_on_open_editor)
 	_quit_btn.pressed.connect(func(): get_tree().quit())
 	_name_label.text = "You: " + Username.username
-	_host_input.text = "%s:%d" % [Const.DEFAULT_SERVER_HOST, Const.DEFAULT_SERVER_PORT]
+	# The server endpoint is build-time configured; players don't pick it.
+	_host_input.visible = false
 	ClientNet.connection_state_changed.connect(_on_conn_state)
 	ClientNet.hello_acked.connect(_on_hello_acked)
 	ClientNet.hello_rejected_signal.connect(_on_hello_rejected)
@@ -29,9 +30,8 @@ func _on_online() -> void:
 	if _connecting:
 		return
 	_connecting = true
-	var hp: PackedStringArray = _host_input.text.split(":")
-	var host: String = hp[0] if hp.size() > 0 else Const.DEFAULT_SERVER_HOST
-	var port: int = int(hp[1]) if hp.size() > 1 else Const.DEFAULT_SERVER_PORT
+	var host: String = Const.server_host()
+	var port: int = Const.server_port()
 	_status.text = "Connecting to %s:%d..." % [host, port]
 	var err: int = ClientNet.connect_to_server(host, port)
 	if err != OK:

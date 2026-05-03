@@ -4,6 +4,9 @@ class_name HUD extends Control
 ## the Robber line, and the move-log strip.
 
 signal exposed_chip_clicked(node_id: String)
+signal exposed_chip_hovered(node_id: String, is_hovered: bool)
+signal player_name_clicked(name: String)
+signal player_name_hovered(name: String, is_hovered: bool)
 
 @onready var _round_label: Label = $Top/Margin/HBox/Round
 @onready var _turn_label: Label = $Top/Margin/HBox/Turn
@@ -17,6 +20,7 @@ var _deadline_unix_ms: int = 0
 
 func _ready() -> void:
 	_strip.exposed_chip_clicked.connect(func(id): exposed_chip_clicked.emit(id))
+	_strip.exposed_chip_hovered.connect(func(id, on): exposed_chip_hovered.emit(id, on))
 	set_process(true)
 
 
@@ -31,17 +35,12 @@ func update_state(game: GameRecord, local_player: String) -> void:
 		_turn_label.text = "Waiting on %s" % game.current_turn
 		_turn_label.add_theme_color_override("font_color", Color.WHITE)
 
-	# Cops list
+	# Cops list — each cop is a hoverable/clickable Button so the player can
+	# locate them on the map by hovering or tapping the name.
 	for c in _cops_box.get_children():
 		c.queue_free()
 	for i in game.cops.size():
-		var swatch := ColorRect.new()
-		swatch.custom_minimum_size = Vector2(14, 14)
-		swatch.color = Const.cop_color(i)
-		_cops_box.add_child(swatch)
-		var l := Label.new()
-		l.text = " " + game.cops[i] + " "
-		_cops_box.add_child(l)
+		_cops_box.add_child(_make_player_button(game.cops[i], Const.cop_color(i)))
 
 	if game.robber != "":
 		_robber_label.text = "Robber: " + game.robber
@@ -50,6 +49,27 @@ func update_state(game: GameRecord, local_player: String) -> void:
 		_robber_label.text = ""
 
 	_strip.set_entries(game.robber_moves)
+
+
+func _make_player_button(name: String, bg: Color) -> Button:
+	var btn := Button.new()
+	btn.text = name
+	btn.flat = false
+	btn.add_theme_color_override("font_color", Color.BLACK)
+	btn.add_theme_color_override("font_hover_color", Color.BLACK)
+	btn.add_theme_color_override("font_pressed_color", Color.BLACK)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.set_corner_radius_all(4)
+	sb.set_content_margin_all(4)
+	btn.add_theme_stylebox_override("normal", sb)
+	var sb_h := sb.duplicate() as StyleBoxFlat
+	sb_h.bg_color = bg.lightened(0.15)
+	btn.add_theme_stylebox_override("hover", sb_h)
+	btn.mouse_entered.connect(func(): player_name_hovered.emit(name, true))
+	btn.mouse_exited.connect(func(): player_name_hovered.emit(name, false))
+	btn.pressed.connect(func(): player_name_clicked.emit(name))
+	return btn
 
 
 func set_turn_deadline(deadline_unix_ms: int) -> void:

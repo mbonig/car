@@ -3,8 +3,9 @@ class_name NodeView extends Node2D
 signal clicked
 signal hovered
 
-const RADIUS: float = 18.0
-const HIT_RADIUS: float = 22.0
+const RADIUS: float = 48.0
+const HIT_RADIUS: float = 56.0
+const LABEL_FONT_SIZE: int = 24
 
 var _data: MapNode
 var _highlight: bool = false
@@ -47,16 +48,24 @@ func _draw() -> void:
 	# Filled core
 	draw_circle(Vector2.ZERO, RADIUS, Color(0.18, 0.18, 0.22))
 	# Line-type rings (outermost = long, middle = medium, inner = short)
+	# Single ring colored by the node's longest classification. Falls through
+	# to short (green) when the node has no flags set, mirroring path_type.gd.
+	var ring_color: Color = Const.SHORT_LINE_COLOR
 	if _data.is_long:
-		draw_arc(Vector2.ZERO, RADIUS + 6.0, 0, TAU, 48, Const.LONG_LINE_COLOR, 2.0)
-	if _data.is_medium:
-		draw_arc(Vector2.ZERO, RADIUS + 3.0, 0, TAU, 48, Const.MEDIUM_LINE_COLOR, 2.0)
-	if _data.is_short:
-		draw_arc(Vector2.ZERO, RADIUS, 0, TAU, 48, Const.SHORT_LINE_COLOR, 2.0)
+		ring_color = Const.LONG_LINE_COLOR
+	elif _data.is_medium:
+		ring_color = Const.MEDIUM_LINE_COLOR
+	draw_arc(Vector2.ZERO, RADIUS + 6.0, 0, TAU, 48, ring_color, 5.0)
 	if _highlight:
-		draw_arc(Vector2.ZERO, RADIUS + 10.0, 0, TAU, 48, Color.YELLOW, 3.0)
+		draw_arc(Vector2.ZERO, RADIUS + 20.0, 0, TAU, 48, Color.YELLOW, 6.0)
 	if _hover:
-		draw_arc(Vector2.ZERO, RADIUS + 10.0, 0, TAU, 48, Color(1, 1, 1, 0.5), 1.5)
+		draw_arc(Vector2.ZERO, RADIUS + 20.0, 0, TAU, 48, Color(1, 1, 1, 0.5), 3.0)
+	# First two characters of the node id, centered in the core.
+	if _data.id != "":
+		var label: String = _data.id.substr(0, 2)
+		var font: Font = ThemeDB.fallback_font
+		var text_w: float = font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, LABEL_FONT_SIZE).x
+		draw_string(font, Vector2(-text_w / 2.0, 8), label, HORIZONTAL_ALIGNMENT_CENTER, -1, LABEL_FONT_SIZE, Color(0.88, 0.88, 0.92))
 
 
 func _on_area_input(_viewport: Node, event: InputEvent, _shape_idx: int) -> void:

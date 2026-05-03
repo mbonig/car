@@ -36,6 +36,34 @@ const LONG_LINE_COLOR: Color = Color("#e74c3c")
 const DEFAULT_SERVER_HOST: String = "127.0.0.1"
 const DEFAULT_SERVER_PORT: int = 24565
 
+
+# The server endpoint is not a per-player choice — it's baked at build time so
+# every client in a build hits the same server. Override priority:
+#   1. environment variable COPS_SERVER_HOST / COPS_SERVER_PORT
+#   2. project setting application/network/server_host / server_port
+#   3. localhost defaults (used by `godot --editor` / dev runs).
+# Cloud builds set the project settings via the export preset's
+# "feature_overrides" or by editing project.godot before exporting.
+static func server_host() -> String:
+	var env_v := OS.get_environment("COPS_SERVER_HOST")
+	if env_v != "":
+		return env_v
+	var setting_v: Variant = ProjectSettings.get_setting("application/network/server_host", "")
+	if typeof(setting_v) == TYPE_STRING and (setting_v as String) != "":
+		return setting_v as String
+	return DEFAULT_SERVER_HOST
+
+
+static func server_port() -> int:
+	var env_v := OS.get_environment("COPS_SERVER_PORT")
+	if env_v != "":
+		return int(env_v)
+	var setting_v: Variant = ProjectSettings.get_setting("application/network/server_port", 0)
+	if typeof(setting_v) == TYPE_INT and int(setting_v) > 0:
+		return int(setting_v)
+	return DEFAULT_SERVER_PORT
+
+
 static func cop_color(index: int) -> Color:
 	return COP_COLORS[index % COP_COLORS.size()]
 

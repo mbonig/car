@@ -37,6 +37,8 @@ func _ready() -> void:
 	_prev_btn.pressed.connect(_on_prev)
 	_next_btn.pressed.connect(_on_next)
 	_back_btn.pressed.connect(_on_back)
+	_hud.player_name_hovered.connect(_on_player_name_hovered)
+	_hud.player_name_clicked.connect(_on_player_name_clicked)
 
 
 func load_replay(game_record_dict: Dictionary, moves_array: Array) -> void:
@@ -44,9 +46,8 @@ func load_replay(game_record_dict: Dictionary, moves_array: Array) -> void:
 	_moves.clear()
 	for m in moves_array:
 		_moves.append(MoveAction.from_dict(m))
-	# Pick a "cops view" recipient: any cop username, falling back to "" which
-	# the filter treats as a non-Robber non-finished recipient.
-	_viewer = _snapshot.cops[0] if _snapshot.cops.size() > 0 else ""
+	# Always render as the Robber so the Robber's location is visible at every step.
+	_viewer = _snapshot.robber
 	_slider.min_value = 0
 	_slider.max_value = _moves.size()
 	_slider.step = 1
@@ -100,19 +101,13 @@ func _rebuild_to_step(target_step: int) -> void:
 
 
 func _render() -> void:
-	# At final step, show full reveal (recipient = robber unfilters Robber's view).
-	# Mid-game, show cop perspective via a cop username.
+	# Replay always renders as the Robber so their piece stays visible at every
+	# step. The move-log strip, however, mirrors what cops saw during the live
+	# game — path-type chips for non-exposure rounds, exposed pins only on the
+	# rounds where the rules actually exposed the Robber. Skipping
+	# robber_actions keeps filter_game from re-expanding everything to exposed.
 	var recipient: String = _viewer
-	if _step == _moves.size() and _state.status == Const.STATUS_FINISHED:
-		recipient = _state.robber
-	# HUD: build a "rendered" GameRecord that has filtered robber_moves
-	# (no-op when not finished).
-	var robber_actions: Array = []
-	if _state.status == Const.STATUS_FINISHED:
-		for m in _moves:
-			if m.username == _state.robber:
-				robber_actions.append(m)
-	var game_view_dict: Dictionary = ViewFilter.filter_game(_state, recipient, robber_actions)
+	var game_view_dict: Dictionary = ViewFilter.filter_game(_state, recipient, [])
 	var rendered_game: GameRecord = GameRecord.from_dict(game_view_dict)
 	_hud.update_state(rendered_game, recipient)
 	# Pieces.
@@ -133,9 +128,23 @@ func _redraw_pieces(recipient: String) -> void:
 	for k in _pieces.keys():
 		_pieces[k].queue_free()
 	_pieces.clear()
+	# Resolve filtered locations once, then group co-located players (sorted by
+	# name for stable slot assignment) so we can offset overlapping pieces.
+	var locs: Dictionary = {} # name -> location
+	var by_loc: Dictionary = {} # loc -> Array[name]
 	for p in _state_players:
 		var pv := ViewFilter.filter_player(p, recipient, _state)
 		var loc: String = pv["location"]
+		locs[p.player_name] = loc
+		if loc == "":
+			continue
+		if not by_loc.has(loc):
+			by_loc[loc] = []
+		(by_loc[loc] as Array).append(p.player_name)
+	for loc_key in by_loc:
+		(by_loc[loc_key] as Array).sort()
+	for p in _state_players:
+		var loc: String = locs[p.player_name]
 		if loc == "":
 			continue
 		var piece: PlayerPiece = PlayerPieceScene.instantiate()
@@ -143,7 +152,10 @@ func _redraw_pieces(recipient: String) -> void:
 		pieces_root.add_child(piece)
 		var node: MapNode = _state.find_node(loc)
 		if node != null:
-			piece.position = node.position
+			var group: Array = by_loc[loc]
+			var layout: Dictionary = PlayerPiece.layout_for(group.size())
+			piece.set_radius(float(layout.radius))
+			piece.position = node.position + PlayerPiece.offset_for(group.find(p.player_name), group.size())
 		_pieces[p.player_name] = piece
 
 
@@ -172,3 +184,26 @@ func _on_next() -> void:
 
 func _on_back() -> void:
 	get_tree().change_scene_to_file("res://scenes/menu/main_menu.tscn")
+
+
+func _on_player_name_hovered(name: String, is_hovered: bool) -> void:
+	var loc: String = _location_of(name)
+	if loc != "":
+		_map_view.highlight_node(loc, is_hovered)
+
+
+func _on_player_name_clicked(name: String) -> void:
+	var loc: String = _location_of(name)
+	if loc == "":
+		return
+	var n: MapNode = _state.find_node(loc)
+	if n != null:
+		_map_view.center_on(n.position)
+		_map_view.highlight_node(loc, true)
+
+
+func _location_of(name: String) -> String:
+	for p in _state_players:
+		if p.player_name == name:
+			return p.location
+	return ""

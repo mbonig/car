@@ -40,6 +40,9 @@ func _ready() -> void:
 	_pass_overlay.visible = false
 	_map_view.node_clicked.connect(_on_node_clicked)
 	_hud.exposed_chip_clicked.connect(_on_exposed_chip_clicked)
+	_hud.exposed_chip_hovered.connect(_on_exposed_chip_hovered)
+	_hud.player_name_clicked.connect(_on_player_name_clicked)
+	_hud.player_name_hovered.connect(_on_player_name_hovered)
 
 
 # Networked entry point. The MapView is built from nodes/edges that arrive
@@ -161,6 +164,17 @@ func _render_for_viewer() -> void:
 
 func _redraw_pieces(player_dicts: Array, g: GameRecord) -> void:
 	var seen: Dictionary = {}
+	# Group visible players by location, sorted by name for stable slot assignment.
+	var by_loc: Dictionary = {} # loc -> Array[name]
+	for pd in player_dicts:
+		var loc_for_group: String = pd["location"]
+		if loc_for_group == "":
+			continue
+		if not by_loc.has(loc_for_group):
+			by_loc[loc_for_group] = []
+		(by_loc[loc_for_group] as Array).append(pd["player_name"])
+	for loc_key in by_loc:
+		(by_loc[loc_key] as Array).sort()
 	for pd in player_dicts:
 		var name: String = pd["player_name"]
 		var loc: String = pd["location"]
@@ -179,7 +193,10 @@ func _redraw_pieces(player_dicts: Array, g: GameRecord) -> void:
 			_pieces[name] = piece
 		var node: MapNode = g.find_node(loc)
 		if node != null:
-			piece.position = node.position
+			var group: Array = by_loc[loc]
+			var layout: Dictionary = PlayerPiece.layout_for(group.size())
+			piece.set_radius(float(layout.radius))
+			piece.position = node.position + PlayerPiece.offset_for(group.find(name), group.size())
 	# Drop pieces for any player no longer present.
 	for k in _pieces.keys():
 		if not seen.has(k):
@@ -355,6 +372,50 @@ static func _moves_to_dicts(lg: LocalGame) -> Array:
 
 
 func _on_exposed_chip_clicked(node_id: String) -> void:
-	var n: MapNode = _local_game.game.find_node(node_id)
+	var n: MapNode = _find_node_by_id(node_id)
 	if n != null:
 		_map_view.center_on(n.position)
+		_map_view.highlight_node(node_id, true)
+
+
+func _on_exposed_chip_hovered(node_id: String, is_hovered: bool) -> void:
+	_map_view.highlight_node(node_id, is_hovered)
+
+
+func _on_player_name_clicked(name: String) -> void:
+	var loc: String = _player_location(name)
+	if loc == "":
+		return
+	var n: MapNode = _find_node_by_id(loc)
+	if n != null:
+		_map_view.center_on(n.position)
+		_map_view.highlight_node(loc, true)
+
+
+func _on_player_name_hovered(name: String, is_hovered: bool) -> void:
+	var loc: String = _player_location(name)
+	if loc == "":
+		return
+	_map_view.highlight_node(loc, is_hovered)
+
+
+# Resolves a player's currently-visible location for the active viewer.
+# Returns "" if the player isn't placed or their location is hidden.
+func _player_location(name: String) -> String:
+	if _local_game != null and _local_game.game != null and _viewer != "":
+		var view: Dictionary = _local_game.get_view_for(_viewer)
+		for pd in (view["players"] as Array):
+			if pd["player_name"] == name:
+				return String(pd["location"])
+		return ""
+	if _net_players.has(name):
+		return (_net_players[name] as GamePlayer).location
+	return ""
+
+
+func _find_node_by_id(node_id: String) -> MapNode:
+	if _local_game != null and _local_game.game != null:
+		return _local_game.game.find_node(node_id)
+	if _net_game != null:
+		return _net_game.find_node(node_id)
+	return null
