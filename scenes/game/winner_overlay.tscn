@@ -1,0 +1,40 @@
+[gd_scene load_steps=2 format=3 uid="uid://bwoverv1winneoverv"]
+
+[ext_resource type="Script" path="res://scripts/ui/winner_overlay.gd" id="1_wo"]
+
+[node name="WinnerOverlay" type="Control"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 1
+script = ExtResource("1_wo")
+
+[node name="Backdrop" type="ColorRect" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0, 0, 0, 0.6)
+
+[node name="Center" type="CenterContainer" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="VBox" type="VBoxContainer" parent="Center"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Label" type="Label" parent="Center/VBox"]
+layout_mode = 2
+text = "Game Over"
+horizontal_alignment = 1
+
+[node name="HBox" type="HBoxContainer" parent="Center/VBox"]
+layout_mode = 2
+alignment = 1
+theme_override_constants/separation = 12
+
+[node name="ReplayBtn" type="Button" parent="Center/VBox/HBox"]
+layout_mode = 2
+text = "Watch Replay"
+
+[node name="CloseBtn" type="Button" parent="Center/VBox/HBox"]
+layout_mode = 2
+text = "Back to Menu"

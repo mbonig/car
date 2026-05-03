@@ -1,0 +1,149 @@
+extends Node
+
+## RPC bus. Autoload at /root/Net. Both sides have an instance; the @rpc
+## methods declared here are how clients and the server talk. Each method
+## dispatches to ClientNet or ServerLobby depending on which side is running.
+##
+## Conventions:
+##   - Client→Server methods use @rpc("any_peer", "reliable").
+##     Inside them we read multiplayer.get_remote_sender_id() to identify
+##     the caller; the server NEVER trusts a username sent from the wire.
+##   - Server→Client methods use @rpc("authority", "reliable") and are
+##     invoked via rpc_id(peer) for filtered broadcasts or rpc() for
+##     unfiltered ones.
+##   - Payloads are Dictionary, not Resource — see view_filter.gd / *_to_dict.
+
+# ───────────────────────── Client → Server ─────────────────────────
+
+@rpc("any_peer", "reliable")
+func hello(username: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_hello(multiplayer.get_remote_sender_id(), username)
+
+
+@rpc("any_peer", "reliable")
+func list_games() -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_list_games(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "reliable")
+func create_game(name: String, map_key: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_create_game(multiplayer.get_remote_sender_id(), name, map_key)
+
+
+@rpc("any_peer", "reliable")
+func join_game(game_id: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_join_game(multiplayer.get_remote_sender_id(), game_id)
+
+
+@rpc("any_peer", "reliable")
+func start_game(game_id: String, map_key: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_start_game(multiplayer.get_remote_sender_id(), game_id, map_key)
+
+
+@rpc("any_peer", "reliable")
+func move_to_node(game_id: String, location: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_move_to_node(multiplayer.get_remote_sender_id(), game_id, location)
+
+
+@rpc("any_peer", "reliable")
+func add_bot(game_id: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_add_bot(multiplayer.get_remote_sender_id(), game_id)
+
+
+@rpc("any_peer", "reliable")
+func remove_bot(game_id: String, bot_name: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_remove_bot(multiplayer.get_remote_sender_id(), game_id, bot_name)
+
+
+@rpc("any_peer", "reliable")
+func leave_game(game_id: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_leave_game(multiplayer.get_remote_sender_id(), game_id)
+
+
+@rpc("any_peer", "reliable")
+func update_player_connection(game_id: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_update_player_connection(multiplayer.get_remote_sender_id(), game_id)
+
+
+@rpc("any_peer", "reliable")
+func request_replay(game_id: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_request_replay(multiplayer.get_remote_sender_id(), game_id)
+
+
+# ───────────────────────── Server → Client ─────────────────────────
+
+@rpc("authority", "reliable")
+func hello_ack(username: String) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_hello_ack(username)
+
+
+@rpc("authority", "reliable")
+func hello_rejected(reason: String) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_hello_rejected(reason)
+
+
+@rpc("authority", "reliable")
+func games_list(games: Array) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_games_list(games)
+
+
+@rpc("authority", "reliable")
+func game_created(game_id: String) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_game_created(game_id)
+
+
+@rpc("authority", "reliable")
+func player_added(game_id: String, player: Dictionary) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_player_added(game_id, player)
+
+
+@rpc("authority", "reliable")
+func player_removed(game_id: String, player_name: String) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_player_removed(game_id, player_name)
+
+
+@rpc("authority", "reliable")
+func player_updated(game_id: String, player: Dictionary) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_player_updated(game_id, player)
+
+
+@rpc("authority", "reliable")
+func game_updated(game_id: String, game_data: Dictionary) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_game_updated(game_id, game_data)
+
+
+@rpc("authority", "reliable")
+func turn_started(game_id: String, current_turn: String, deadline_unix_ms: int) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_turn_started(game_id, current_turn, deadline_unix_ms)
+
+
+@rpc("authority", "reliable")
+func error_msg(code: String, message: String) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_error(code, message)
+
+
+@rpc("authority", "reliable")
+func replay_data(game_id: String, game_data: Dictionary, moves: Array) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_replay_data(game_id, game_data, moves)

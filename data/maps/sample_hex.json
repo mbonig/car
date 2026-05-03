@@ -1,0 +1,27 @@
+{
+  "key": "sample_hex",
+  "display_name": "Sample Hexagon",
+  "nodes": [
+    {"id": "n_a", "x": 0, "y": -200, "is_short": true, "is_medium": true, "is_long": false},
+    {"id": "n_b", "x": 173, "y": -100, "is_short": true, "is_medium": false, "is_long": true},
+    {"id": "n_c", "x": 173, "y": 100, "is_short": true, "is_medium": true, "is_long": false},
+    {"id": "n_d", "x": 0, "y": 200, "is_short": true, "is_medium": false, "is_long": true},
+    {"id": "n_e", "x": -173, "y": 100, "is_short": true, "is_medium": true, "is_long": false},
+    {"id": "n_f", "x": -173, "y": -100, "is_short": true, "is_medium": false, "is_long": true},
+    {"id": "n_center", "x": 0, "y": 0, "is_short": true, "is_medium": true, "is_long": true}
+  ],
+  "edges": [
+    {"a": "n_a", "b": "n_b", "is_bezier": false, "control_points": []},
+    {"a": "n_b", "b": "n_c", "is_bezier": false, "control_points": []},
+    {"a": "n_c", "b": "n_d", "is_bezier": false, "control_points": []},
+    {"a": "n_d", "b": "n_e", "is_bezier": false, "control_points": []},
+    {"a": "n_e", "b": "n_f", "is_bezier": false, "control_points": []},
+    {"a": "n_f", "b": "n_a", "is_bezier": false, "control_points": []},
+    {"a": "n_a", "b": "n_center", "is_bezier": false, "control_points": []},
+    {"a": "n_b", "b": "n_center", "is_bezier": false, "control_points": []},
+    {"a": "n_c", "b": "n_center", "is_bezier": false, "control_points": []},
+    {"a": "n_d", "b": "n_center", "is_bezier": false, "control_points": []},
+    {"a": "n_e", "b": "n_center", "is_bezier": false, "control_points": []},
+    {"a": "n_f", "b": "n_center", "is_bezier": false, "control_points": []}
+  ]
+}

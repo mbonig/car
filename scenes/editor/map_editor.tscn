@@ -1,0 +1,122 @@
+[gd_scene load_steps=3 format=3 uid="uid://b8editor1mapedi"]
+
+[ext_resource type="Script" path="res://scripts/editor/map_editor.gd" id="1_editor"]
+[ext_resource type="PackedScene" uid="uid://b0xkmvw6mapvw" path="res://scenes/game/map_view.tscn" id="2_mapview"]
+
+[node name="MapEditor" type="Node2D"]
+script = ExtResource("1_editor")
+
+[node name="MapView" parent="." instance=ExtResource("2_mapview")]
+
+[node name="UI" type="CanvasLayer" parent="."]
+
+[node name="Toolbar" type="PanelContainer" parent="UI"]
+anchor_right = 1.0
+offset_bottom = 44.0
+
+[node name="Margin" type="MarginContainer" parent="UI/Toolbar"]
+layout_mode = 2
+theme_override_constants/margin_left = 6
+theme_override_constants/margin_right = 6
+theme_override_constants/margin_top = 4
+theme_override_constants/margin_bottom = 4
+
+[node name="HBox" type="HBoxContainer" parent="UI/Toolbar/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="SelectBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "Select (1)"
+toggle_mode = true
+
+[node name="PlaceBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "Place Node (2)"
+toggle_mode = true
+
+[node name="ConnectBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "Connect (3)"
+toggle_mode = true
+
+[node name="VSep1" type="VSeparator" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+
+[node name="NewBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "New"
+
+[node name="OpenBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "Open"
+
+[node name="SaveBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "Save"
+
+[node name="SaveAsBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "Save As"
+
+[node name="ExportBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "Export JSON"
+
+[node name="ImportBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "Import JSON"
+
+[node name="VSep2" type="VSeparator" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+
+[node name="UndoBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "Undo"
+
+[node name="RedoBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "Redo"
+
+[node name="VSep3" type="VSeparator" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+
+[node name="ToolLabel" type="Label" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Tool: Select"
+
+[node name="BackBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "Back to Menu"
+
+[node name="Inspector" type="PanelContainer" parent="UI"]
+anchor_left = 1.0
+anchor_top = 0.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -260.0
+offset_top = 48.0
+offset_right = -8.0
+offset_bottom = -32.0
+
+[node name="Margin" type="MarginContainer" parent="UI/Inspector"]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_bottom = 8
+
+[node name="VBox" type="VBoxContainer" parent="UI/Inspector/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Status" type="Label" parent="UI"]
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 8.0
+offset_top = -28.0
+offset_right = -8.0
+offset_bottom = -8.0
+text = ""

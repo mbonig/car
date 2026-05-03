@@ -1,0 +1,4 @@
+[gd_scene format=3 uid="uid://bchipv1movelogch"]
+
+[node name="MoveLogChip" type="Button"]
+custom_minimum_size = Vector2(36, 28)

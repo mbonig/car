@@ -1,0 +1,10 @@
+[gd_scene load_steps=2 format=3 uid="uid://crjy6q0nodevw"]
+
+[ext_resource type="Script" path="res://scripts/ui/node_view.gd" id="1_nodeview"]
+
+[node name="NodeView" type="Node2D"]
+script = ExtResource("1_nodeview")
+
+[node name="Area2D" type="Area2D" parent="."]
+
+[node name="Shape" type="CollisionShape2D" parent="Area2D"]

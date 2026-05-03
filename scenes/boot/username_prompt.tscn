@@ -1,0 +1,35 @@
+[gd_scene load_steps=2 format=3 uid="uid://buserv1usernameprmpt"]
+
+[ext_resource type="Script" path="res://scripts/ui/username_prompt.gd" id="1_up"]
+
+[node name="UsernamePrompt" type="Control"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("1_up")
+
+[node name="Backdrop" type="ColorRect" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.07, 0.07, 0.12, 1)
+
+[node name="Center" type="CenterContainer" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="VBox" type="VBoxContainer" parent="Center"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="Center/VBox"]
+layout_mode = 2
+text = "Enter a display name"
+horizontal_alignment = 1
+
+[node name="Input" type="LineEdit" parent="Center/VBox"]
+layout_mode = 2
+custom_minimum_size = Vector2(280, 0)
+placeholder_text = "Your name"
+
+[node name="Btn" type="Button" parent="Center/VBox"]
+layout_mode = 2
+text = "Continue"

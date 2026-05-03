@@ -1,0 +1,34 @@
+; Engine configuration file.
+;
+; Cops and Robbers — Godot port.
+; See GAME_SPEC.md for the full behavioral specification.
+
+config_version=5
+
+[application]
+
+config/name="Cops and Robbers"
+config/description="Asymmetric turn-based hidden-information board game (Godot port)."
+run/main_scene="res://scenes/boot/boot.tscn"
+config/features=PackedStringArray("4.4", "GL Compatibility")
+config/icon="res://icon.svg"
+
+[autoload]
+
+Const="*res://scripts/const.gd"
+Username="*res://scripts/username.gd"
+Net="*res://scripts/net/net.gd"
+ServerLobby="*res://scripts/net/server_lobby.gd"
+ClientNet="*res://scripts/net/client_net.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"

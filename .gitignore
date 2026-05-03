@@ -1,0 +1,15 @@
+# Godot 4 build cache (regenerated on every import; large and per-machine).
+.godot/
+
+# Per-machine editor state.
+.editor_data/
+
+# Temporary files.
+*.tmp
+
+# OS-specific.
+.DS_Store
+Thumbs.db
+
+# Per-machine export configuration (commit export_presets.cfg manually if needed).
+export_presets.cfg.local

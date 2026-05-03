@@ -1,0 +1,14 @@
+[gd_scene load_steps=2 format=3 uid="uid://b0xkmvw6mapvw"]
+
+[ext_resource type="Script" path="res://scripts/ui/map_view.gd" id="1_mapview"]
+
+[node name="MapView" type="Node2D"]
+script = ExtResource("1_mapview")
+
+[node name="Camera2D" type="Camera2D" parent="."]
+
+[node name="Edges" type="Node2D" parent="."]
+
+[node name="Nodes" type="Node2D" parent="."]
+
+[node name="Pieces" type="Node2D" parent="."]

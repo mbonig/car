@@ -1,0 +1,61 @@
+[gd_scene load_steps=2 format=3 uid="uid://bmenu1mainmenuv1"]
+
+[ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="1_mm"]
+
+[node name="MainMenu" type="Control"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("1_mm")
+
+[node name="Backdrop" type="ColorRect" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.07, 0.07, 0.12, 1)
+
+[node name="Center" type="CenterContainer" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="VBox" type="VBoxContainer" parent="Center"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="Center/VBox"]
+layout_mode = 2
+text = "Cops & Robbers"
+horizontal_alignment = 1
+
+[node name="Name" type="Label" parent="Center/VBox"]
+layout_mode = 2
+text = "You: ?"
+horizontal_alignment = 1
+
+[node name="Host" type="LineEdit" parent="Center/VBox"]
+layout_mode = 2
+custom_minimum_size = Vector2(320, 0)
+placeholder_text = "host:port"
+
+[node name="OnlineBtn" type="Button" parent="Center/VBox"]
+layout_mode = 2
+text = "Connect to Server"
+custom_minimum_size = Vector2(320, 0)
+
+[node name="QuickBtn" type="Button" parent="Center/VBox"]
+layout_mode = 2
+text = "Quick Hot-Seat Game"
+custom_minimum_size = Vector2(320, 0)
+
+[node name="EditorBtn" type="Button" parent="Center/VBox"]
+layout_mode = 2
+text = "Map Editor"
+custom_minimum_size = Vector2(320, 0)
+
+[node name="QuitBtn" type="Button" parent="Center/VBox"]
+layout_mode = 2
+text = "Quit"
+custom_minimum_size = Vector2(320, 0)
+
+[node name="Status" type="Label" parent="Center/VBox"]
+layout_mode = 2
+text = ""
+horizontal_alignment = 1
