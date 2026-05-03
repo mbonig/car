@@ -275,8 +275,10 @@ func _swap_to_main_menu() -> void:
 	var menu: Node = menu_scene.instantiate()
 	tree.root.add_child(menu)
 	tree.current_scene = menu
-	# Already detached; delete immediately rather than queue_free.
-	free()
+	# Detached — queue_free is safe (we're inside our own method, so free()
+	# would error with "Object is locked"). The next swap's
+	# _purge_stale_scene_nodes is the safety net if queue_free leaks.
+	queue_free()
 
 
 func _on_replay() -> void:
@@ -312,7 +314,9 @@ func _swap_to_replay() -> void:
 	tree.root.add_child(rp)
 	tree.current_scene = rp
 	rp.load_replay(_pending_replay_payload[0], _pending_replay_payload[1])
-	free()
+	# queue_free, not free — we're inside our own method, so free() errors
+	# with "Object is locked".
+	queue_free()
 
 
 # Sweep root of any stray scene nodes left over from earlier transitions.
