@@ -10,13 +10,8 @@ signal replay_requested
 
 func _ready() -> void:
 	visible = false
-	print("[WO] _ready: close_btn=%s replay_btn=%s" % [_close_btn, _replay_btn])
-	_close_btn.pressed.connect(func():
-		print("[WO] CloseBtn pressed → emit close_requested")
-		close_requested.emit())
-	_replay_btn.pressed.connect(func():
-		print("[WO] ReplayBtn pressed → emit replay_requested")
-		replay_requested.emit())
+	_close_btn.pressed.connect(func(): close_requested.emit())
+	_replay_btn.pressed.connect(func(): replay_requested.emit())
 
 
 func show_winner(winner: String) -> void:
@@ -27,4 +22,3 @@ func show_winner(winner: String) -> void:
 		_label.text = "Robber wins — escaped for 15 rounds."
 		_label.add_theme_color_override("font_color", Const.ROBBER_COLOR)
 	visible = true
-	print("[WO] show_winner(%s): visible=%s mouse_filter=%d" % [winner, visible, mouse_filter])

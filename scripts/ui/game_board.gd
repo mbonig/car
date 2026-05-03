@@ -34,14 +34,12 @@ var _net_map: GameMap = null
 
 
 func _ready() -> void:
-	print("[GB] _ready: $UI=%s _winner_overlay=%s" % [$UI, _winner_overlay])
 	_winner_overlay.close_requested.connect(_on_back)
 	_winner_overlay.replay_requested.connect(_on_replay)
 	_pass_btn.pressed.connect(_on_pass_acknowledged)
 	_pass_overlay.visible = false
 	_map_view.node_clicked.connect(_on_node_clicked)
 	_hud.exposed_chip_clicked.connect(_on_exposed_chip_clicked)
-	print("[GB] _ready: connections wired (close_requested → _on_back, replay_requested → _on_replay)")
 
 
 # Networked entry point. The MapView is built from nodes/edges that arrive
@@ -261,37 +259,28 @@ func _on_game_finished(winner: String) -> void:
 
 
 func _on_back() -> void:
-	print("[GB] _on_back fired")
 	if _swapping:
-		print("[GB] _on_back: already swapping, ignoring")
 		return
 	_swapping = true
 	call_deferred("_swap_to_main_menu")
 
 
 func _swap_to_main_menu() -> void:
-	print("[GB] _swap_to_main_menu running")
 	var tree: SceneTree = get_tree()
 	var parent: Node = get_parent()
 	if parent != null:
 		parent.remove_child(self)
-		print("[GB] removed self from tree")
 	_purge_stale_scene_nodes(tree)
 	var menu_scene: PackedScene = load("res://scenes/menu/main_menu.tscn")
 	var menu: Node = menu_scene.instantiate()
 	tree.root.add_child(menu)
 	tree.current_scene = menu
-	print("[GB] root children after swap:")
-	for c in tree.root.get_children():
-		print("  - %s (%s)" % [c.name, c.get_class()])
 	# Already detached; delete immediately rather than queue_free.
 	free()
 
 
 func _on_replay() -> void:
-	print("[GB] _on_replay fired")
 	if _swapping:
-		print("[GB] _on_replay: already swapping, ignoring")
 		return
 	_swapping = true
 	if _local_game != null:
@@ -299,7 +288,6 @@ func _on_replay() -> void:
 		call_deferred("_swap_to_replay")
 		return
 	if _net_game_id != "":
-		print("[GB] _on_replay: net path; requesting replay from server")
 		ClientNet.replay_received.connect(_on_replay_received, CONNECT_ONE_SHOT)
 		ClientNet.send_request_replay(_net_game_id)
 
@@ -314,21 +302,16 @@ func _on_replay_received(_g_id: String, game_data: Dictionary, moves: Array) -> 
 
 
 func _swap_to_replay() -> void:
-	print("[GB] _swap_to_replay running")
 	var tree: SceneTree = get_tree()
 	var parent: Node = get_parent()
 	if parent != null:
 		parent.remove_child(self)
-		print("[GB] removed self from tree")
 	_purge_stale_scene_nodes(tree)
 	var scene: PackedScene = load("res://scenes/replay/replay.tscn")
 	var rp: ReplayPlayer = scene.instantiate()
 	tree.root.add_child(rp)
 	tree.current_scene = rp
 	rp.load_replay(_pending_replay_payload[0], _pending_replay_payload[1])
-	print("[GB] root children after replay swap:")
-	for c in tree.root.get_children():
-		print("  - %s (%s)" % [c.name, c.get_class()])
 	free()
 
 
@@ -345,7 +328,6 @@ static func _purge_stale_scene_nodes(tree: SceneTree) -> void:
 			continue
 		to_kill.append(c)
 	for n in to_kill:
-		print("[GB] purging stale root child: %s (%s)" % [n.name, n.get_class()])
 		tree.root.remove_child(n)
 		n.free()
 
