@@ -11,6 +11,7 @@ const SAMPLE_MAP_PATH := "res://data/maps/sample_hex.json"
 @onready var _status: Label = $Center/VBox/Status
 
 var _connecting: bool = false
+var _name_edit: LineEdit = null
 
 
 func _ready() -> void:
@@ -18,12 +19,61 @@ func _ready() -> void:
 	_quick_btn.pressed.connect(_on_quick_game)
 	_editor_btn.pressed.connect(_on_open_editor)
 	_quit_btn.pressed.connect(func(): get_tree().quit())
-	_name_label.text = "You: " + Username.username
+	_refresh_name_label()
+	# Make the name label click-to-edit (default Label.mouse_filter = IGNORE).
+	_name_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	_name_label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_name_label.tooltip_text = "Click to edit your name"
+	_name_label.gui_input.connect(_on_name_clicked)
 	# The server endpoint is build-time configured; players don't pick it.
 	_host_input.visible = false
 	ClientNet.connection_state_changed.connect(_on_conn_state)
 	ClientNet.hello_acked.connect(_on_hello_acked)
 	ClientNet.hello_rejected_signal.connect(_on_hello_rejected)
+
+
+func _refresh_name_label() -> void:
+	_name_label.text = "You: " + Username.username
+
+
+func _on_name_clicked(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var mb: InputEventMouseButton = event
+	if not (mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT):
+		return
+	_begin_name_edit()
+
+
+func _begin_name_edit() -> void:
+	if _name_edit != null:
+		return
+	_name_edit = LineEdit.new()
+	_name_edit.text = Username.username
+	_name_edit.placeholder_text = "Your name"
+	_name_edit.custom_minimum_size = Vector2(320, 0)
+	_name_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_name_edit.text_submitted.connect(func(_t): _commit_name_edit())
+	_name_edit.focus_exited.connect(_commit_name_edit)
+	# Drop the LineEdit where the label sits and hide the label until we're done.
+	var vbox: VBoxContainer = _name_label.get_parent()
+	vbox.add_child(_name_edit)
+	vbox.move_child(_name_edit, _name_label.get_index())
+	_name_label.visible = false
+	_name_edit.grab_focus()
+	_name_edit.select_all()
+
+
+func _commit_name_edit() -> void:
+	if _name_edit == null:
+		return
+	var n: String = _name_edit.text.strip_edges()
+	if n != "":
+		Username.set_username(n)
+	_refresh_name_label()
+	_name_label.visible = true
+	_name_edit.queue_free()
+	_name_edit = null
 
 
 func _on_online() -> void:

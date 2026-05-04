@@ -277,6 +277,58 @@ func handle_update_player_connection(peer_id: int, game_id: String) -> void:
 		sg.emit_initial_state_to(peer_id)
 
 
+func handle_voice_frame(peer_id: int, game_id: String, seq: int, pcm: PackedByteArray) -> void:
+	if not games.has(game_id):
+		return
+	(games[game_id] as ServerGame).handle_voice_frame(peer_id, seq, pcm)
+
+
+func handle_set_self_mute(peer_id: int, game_id: String, muted: bool) -> void:
+	if not games.has(game_id):
+		return
+	(games[game_id] as ServerGame).handle_set_self_mute(peer_id, muted)
+
+
+func handle_report_player(peer_id: int, game_id: String, reported_username: String, reason: String) -> void:
+	if not games.has(game_id):
+		Net.report_ack.rpc_id(peer_id, "", false, "Game not found")
+		return
+	(games[game_id] as ServerGame).handle_report_player(peer_id, reported_username, reason)
+
+
+# Called by ServerGame.handle_report_player after it snapshots the rolling
+# audio. Talks to the sidecar (which does the S3 + DDB writes) and acks the
+# reporter with the resulting report_id.
+func submit_voice_report(reporter_peer_id: int, game_id: String, reporter: String, reported: String, reason: String, wav_bytes: PackedByteArray) -> void:
+	var report_id: String = _new_report_id()
+	var ts_ms: int = int(Time.get_unix_time_from_system() * 1000.0)
+	var payload := {
+		"report_id": report_id,
+		"reporter": reporter,
+		"reported": reported,
+		"game_id": game_id,
+		"reason": reason,
+		"ts": ts_ms,
+		"audio_b64": Marshalls.raw_to_base64(wav_bytes),
+	}
+	var result: Dictionary = await SidecarClient.post_json(self, "/report", payload, 30.0)
+	if result.get("ok", false):
+		Net.report_ack.rpc_id(reporter_peer_id, report_id, true, "")
+	else:
+		var err_str: String = str(result.get("error", "unknown"))
+		push_warning("[Lobby] voice report submit failed: %s" % err_str)
+		Net.report_ack.rpc_id(reporter_peer_id, report_id, false, "Report submission failed")
+
+
+func _new_report_id() -> String:
+	# 16 hex chars from system entropy. Sidecar accepts whatever we hand it.
+	const HEX = "0123456789abcdef"
+	var s := ""
+	for i in 16:
+		s += HEX[randi() % 16]
+	return s
+
+
 func handle_request_replay(peer_id: int, game_id: String) -> void:
 	if Const.server_mode() == Const.MODE_LOBBY:
 		# Lobby doesn't hold finished games — fetch from S3 via sidecar.

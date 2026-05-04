@@ -81,6 +81,28 @@ func request_replay(game_id: String) -> void:
 	ServerLobby.handle_request_replay(multiplayer.get_remote_sender_id(), game_id)
 
 
+# ───── Voice comms (spec §18) ─────
+# Voice frames are loss-tolerant — drop is preferable to retransmit-induced
+# latency. Mute toggles and reports are reliable.
+
+@rpc("any_peer", "unreliable_ordered")
+func voice_frame(game_id: String, seq: int, pcm: PackedByteArray) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_voice_frame(multiplayer.get_remote_sender_id(), game_id, seq, pcm)
+
+
+@rpc("any_peer", "reliable")
+func set_self_mute(game_id: String, muted: bool) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_set_self_mute(multiplayer.get_remote_sender_id(), game_id, muted)
+
+
+@rpc("any_peer", "reliable")
+func report_player(game_id: String, reported_username: String, reason: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_report_player(multiplayer.get_remote_sender_id(), game_id, reported_username, reason)
+
+
 # ───────────────────────── Server → Client ─────────────────────────
 
 @rpc("authority", "reliable")
@@ -157,3 +179,23 @@ func replay_data(game_id: String, game_data: Dictionary, moves: Array) -> void:
 func game_assigned(host: String, port: int, token: String, game_id: String) -> void:
 	if multiplayer.is_server(): return
 	ClientNet.handle_game_assigned(host, port, token, game_id)
+
+
+# ───── Voice comms (spec §18, server → client) ─────
+
+@rpc("authority", "unreliable_ordered")
+func voice_frame_relay(speaker: String, seq: int, pcm: PackedByteArray) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_voice_frame(speaker, seq, pcm)
+
+
+@rpc("authority", "reliable")
+func voice_state_updated(game_id: String, player_name: String, self_muted: bool) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_voice_state_updated(game_id, player_name, self_muted)
+
+
+@rpc("authority", "reliable")
+func report_ack(report_id: String, ok: bool, message: String) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_report_ack(report_id, ok, message)

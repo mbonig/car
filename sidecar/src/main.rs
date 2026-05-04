@@ -16,8 +16,11 @@ use aws_sdk_ecs::types as ecs_t;
 use aws_sdk_ecs::Client as EcsClient;
 use aws_sdk_elasticloadbalancingv2::types as elb_t;
 use aws_sdk_elasticloadbalancingv2::Client as ElbClient;
+use aws_sdk_dynamodb::types as ddb_t;
+use aws_sdk_dynamodb::Client as DdbClient;
 use aws_sdk_s3::primitives::ByteStream;
 use aws_sdk_s3::Client as S3Client;
+use base64::Engine;
 use axum::{
     extract::State,
     http::StatusCode,
@@ -41,9 +44,12 @@ struct AppState {
     game_port: i32,
     health_port: i32,
     replay_bucket: String,
+    voice_bucket: String,
+    reports_table: String,
     ecs: EcsClient,
     elb: ElbClient,
     s3: S3Client,
+    ddb: DdbClient,
 }
 
 #[derive(Deserialize, Clone)]
@@ -91,6 +97,28 @@ struct UploadReplayRequest {
 struct FetchReplayRequest {
     game_id: String,
 }
+
+#[derive(Deserialize)]
+struct ReportRequest {
+    report_id: String,
+    reporter: String,
+    reported: String,
+    game_id: String,
+    #[serde(default)]
+    reason: String,
+    ts: i64,
+    #[serde(default)]
+    audio_b64: String,
+}
+
+#[derive(Serialize)]
+struct ReportResponse {
+    ok: bool,
+    report_id: String,
+    s3_key: String,
+}
+
+const VOICE_REPORT_TTL_DAYS: i64 = 14;
 
 #[derive(Serialize)]
 struct FetchReplayResponse {
@@ -140,6 +168,8 @@ async fn main() -> anyhow::Result<()> {
     let stack_tag = env::var("COPS_STACK").unwrap_or_else(|_| "cops".into());
     let nlb_arn = env::var("COPS_NLB_ARN").unwrap_or_default();
     let replay_bucket = env::var("COPS_REPLAY_BUCKET").unwrap_or_default();
+    let voice_bucket = env::var("COPS_VOICE_BUCKET").unwrap_or_default();
+    let reports_table = env::var("COPS_REPORTS_TABLE").unwrap_or_default();
     let game_port: i32 = env::var("COPS_GAME_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -161,9 +191,12 @@ async fn main() -> anyhow::Result<()> {
         game_port,
         health_port,
         replay_bucket,
+        voice_bucket,
+        reports_table,
         ecs: EcsClient::new(&aws_cfg),
         elb: ElbClient::new(&aws_cfg),
         s3: S3Client::new(&aws_cfg),
+        ddb: DdbClient::new(&aws_cfg),
     });
 
     let app = Router::new()
@@ -173,6 +206,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/reconcile", post(reconcile))
         .route("/upload-replay", post(upload_replay))
         .route("/fetch-replay", post(fetch_replay))
+        .route("/report", post(submit_report))
         .with_state(state);
 
     let addr: SocketAddr = "127.0.0.1:8080".parse()?;
@@ -612,6 +646,90 @@ async fn fetch_replay(
     let moves = get_json_object(&s, &moves_key).await?;
     Ok(Json(FetchReplayResponse { game, moves }))
 }
+
+async fn submit_report(
+    State(s): State<Arc<AppState>>,
+    Json(req): Json<ReportRequest>,
+) -> Result<Json<ReportResponse>, AppError> {
+    // Voice reports are filed from both lobby (waiting room) and game tasks.
+    if s.voice_bucket.is_empty() {
+        return Err(AppError::server("COPS_VOICE_BUCKET not set"));
+    }
+    if s.reports_table.is_empty() {
+        return Err(AppError::server("COPS_REPORTS_TABLE not set"));
+    }
+
+    // Decode the rolling-buffer WAV. Empty audio is allowed (e.g. reported
+    // player never spoke during the buffer window) — we still file the report.
+    let audio_bytes: Vec<u8> = if req.audio_b64.is_empty() {
+        Vec::new()
+    } else {
+        base64::engine::general_purpose::STANDARD
+            .decode(req.audio_b64.as_bytes())
+            .map_err(|e| AppError::new(StatusCode::BAD_REQUEST, format!("audio_b64 decode: {}", e)))?
+    };
+
+    let s3_key = format!("reports/{}/{}.wav", req.game_id, req.report_id);
+
+    if !audio_bytes.is_empty() {
+        s.s3
+            .put_object()
+            .bucket(&s.voice_bucket)
+            .key(&s3_key)
+            .body(ByteStream::from(audio_bytes))
+            .content_type("audio/wav")
+            .send()
+            .await
+            .map_err(|e| AppError::server(format!("put report wav: {}", err_str(&e))))?;
+    }
+
+    // 14-day TTL — DynamoDB TTL purges the row when wall clock crosses it.
+    let ttl: i64 = (req.ts / 1000) + VOICE_REPORT_TTL_DAYS * 86_400;
+
+    let mut item = std::collections::HashMap::new();
+    item.insert("report_id".into(), ddb_t::AttributeValue::S(req.report_id.clone()));
+    item.insert("reporter".into(), ddb_t::AttributeValue::S(req.reporter.clone()));
+    item.insert("reported".into(), ddb_t::AttributeValue::S(req.reported.clone()));
+    item.insert("game_id".into(), ddb_t::AttributeValue::S(req.game_id.clone()));
+    item.insert("reason".into(), ddb_t::AttributeValue::S(req.reason.clone()));
+    item.insert("ts".into(), ddb_t::AttributeValue::N(req.ts.to_string()));
+    item.insert("ttl".into(), ddb_t::AttributeValue::N(ttl.to_string()));
+    item.insert("s3_key".into(), ddb_t::AttributeValue::S(s3_key.clone()));
+    item.insert(
+        "s3_bucket".into(),
+        ddb_t::AttributeValue::S(s.voice_bucket.clone()),
+    );
+
+    s.ddb
+        .put_item()
+        .table_name(&s.reports_table)
+        .set_item(Some(item))
+        .send()
+        .await
+        .map_err(|e| AppError::server(format!("put report row: {}", err_str(&e))))?;
+
+    info!(
+        report = %req.report_id,
+        game = %req.game_id,
+        reporter = %req.reporter,
+        reported = %req.reported,
+        bytes = audio_bytes_len(&req.audio_b64),
+        "voice report filed"
+    );
+
+    Ok(Json(ReportResponse {
+        ok: true,
+        report_id: req.report_id,
+        s3_key,
+    }))
+}
+
+
+fn audio_bytes_len(b64: &str) -> usize {
+    // Estimated decoded length, for logging only.
+    if b64.is_empty() { 0 } else { b64.len() * 3 / 4 }
+}
+
 
 async fn get_json_object(
     s: &AppState,

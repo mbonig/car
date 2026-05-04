@@ -22,6 +22,8 @@ aws-config = { version = "1", features = ["behavior-version-latest"] }
 aws-sdk-ecs = "1"
 aws-sdk-elasticloadbalancingv2 = "1"
 aws-sdk-s3 = "1"
+aws-sdk-dynamodb = "1"
 aws-smithy-types = "1"
 rand = "0.8"
 anyhow = "1"
+base64 = "0.22"

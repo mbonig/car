@@ -13,6 +13,7 @@ var connected_peers: Array = [] # peer_ids that should receive broadcasts
 var turn_deadline_unix_ms: int = 0
 var _turn_timer: Timer
 var _bot: BotController
+var voice: VoiceRelay  # spec §18 — covers waiting room and gameplay
 
 
 func _ready() -> void:
@@ -22,21 +23,29 @@ func _ready() -> void:
 	_turn_timer.timeout.connect(_on_turn_timeout)
 	_bot = BotController.new(self)
 	add_child(_bot)
+	voice = VoiceRelay.new()
+	add_child(voice)
 
 
 func setup(g: GameRecord, p_list: Array) -> void:
 	game = g
 	players = p_list
+	voice.room_id = g.id
+	for p in players:
+		if not p.is_bot:
+			voice.register_speaker(p.player_name)
 
 
 # Call when a peer (joined to this game) connects/disconnects.
 func register_peer(peer_id: int) -> void:
 	if not connected_peers.has(peer_id):
 		connected_peers.append(peer_id)
+	voice.register_peer(peer_id)
 
 
 func unregister_peer(peer_id: int) -> void:
 	connected_peers.erase(peer_id)
+	voice.unregister_peer(peer_id)
 
 
 func get_player(name: String) -> GamePlayer:
@@ -48,6 +57,8 @@ func get_player(name: String) -> GamePlayer:
 
 func add_player(p: GamePlayer) -> void:
 	players.append(p)
+	if not p.is_bot:
+		voice.register_speaker(p.player_name)
 	# Strip-and-broadcast.
 	for peer_id in connected_peers:
 		var rec_username := ServerLobby.username_for_peer(peer_id)
@@ -60,6 +71,7 @@ func remove_player(name: String) -> void:
 		if players[i].player_name == name:
 			players.remove_at(i)
 			break
+	voice.unregister_speaker(name)
 	for peer_id in connected_peers:
 		Net.player_removed.rpc_id(peer_id, game.id, name)
 
@@ -175,6 +187,60 @@ func get_listing_dict() -> Dictionary:
 		"status": game.status,
 		"players": players.size(),
 	}
+
+
+# ───── Voice (spec §18) ─────
+
+func handle_voice_frame(sender_peer_id: int, seq: int, pcm: PackedByteArray) -> void:
+	var speaker: String = ServerLobby.username_for_peer(sender_peer_id)
+	if speaker == "":
+		return
+	if get_player(speaker) == null:
+		return
+	voice.accept_frame(speaker, seq, pcm, sender_peer_id)
+
+
+func handle_set_self_mute(sender_peer_id: int, muted: bool) -> void:
+	var speaker: String = ServerLobby.username_for_peer(sender_peer_id)
+	if speaker == "":
+		return
+	var p: GamePlayer = get_player(speaker)
+	if p == null:
+		return
+	if p.voice_self_muted == muted:
+		return
+	p.voice_self_muted = muted
+	voice.set_self_muted(speaker, muted)
+	# Echo to everyone (including the sender — their UI uses the cached value
+	# painted by ClientNet.on_voice_state_updated).
+	for peer_id in connected_peers:
+		Net.voice_state_updated.rpc_id(peer_id, game.id, speaker, muted)
+
+
+func handle_report_player(reporter_peer_id: int, reported_username: String, reason: String) -> void:
+	var reporter: String = ServerLobby.username_for_peer(reporter_peer_id)
+	if reporter == "":
+		_voice_report_error(reporter_peer_id, "no_username", "Send hello first")
+		return
+	if reporter == reported_username:
+		_voice_report_error(reporter_peer_id, "self_report", "Cannot report yourself")
+		return
+	var target: GamePlayer = get_player(reported_username)
+	if target == null:
+		_voice_report_error(reporter_peer_id, "no_such_player", "Player not in this game")
+		return
+	if target.is_bot:
+		_voice_report_error(reporter_peer_id, "bot_target", "Cannot report a bot")
+		return
+	var wav: PackedByteArray = voice.snapshot_wav(reported_username)
+	# Hand off to ServerLobby which talks to the sidecar — keeps the AWS bits
+	# out of ServerGame so this stays test-friendly.
+	ServerLobby.submit_voice_report(reporter_peer_id, game.id, reporter, reported_username, reason, wav)
+
+
+func _voice_report_error(peer_id: int, code: String, message: String) -> void:
+	Net.report_ack.rpc_id(peer_id, "", false, message)
+	Net.error_msg.rpc_id(peer_id, code, message)
 
 
 # Game-task mode: the game is constructed at task boot but the turn timer

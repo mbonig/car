@@ -1,0 +1,31 @@
+[gd_scene load_steps=2 format=3 uid="uid://b9reportmodalv1"]
+
+[ext_resource type="Script" path="res://scripts/ui/report_modal.gd" id="1_report"]
+
+[node name="ReportModal" type="AcceptDialog"]
+title = "Report player"
+size = Vector2i(420, 240)
+script = ExtResource("1_report")
+
+[node name="VBox" type="VBoxContainer" parent="."]
+offset_left = 8.0
+offset_top = 8.0
+offset_right = 412.0
+offset_bottom = 200.0
+
+[node name="Target" type="Label" parent="VBox"]
+layout_mode = 2
+text = "Reporting: <player>"
+
+[node name="ReasonLabel" type="Label" parent="VBox"]
+layout_mode = 2
+text = "Reason (optional, 280 chars max):"
+
+[node name="Reason" type="TextEdit" parent="VBox"]
+custom_minimum_size = Vector2(0, 100)
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Status" type="Label" parent="VBox"]
+layout_mode = 2
+text = ""

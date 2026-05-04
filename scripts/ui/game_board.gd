@@ -31,6 +31,8 @@ var _net_local_player: String = ""
 var _net_game: GameRecord = null
 var _net_players: Dictionary = {} # name -> GamePlayer
 var _net_map: GameMap = null
+var _voice_capture: VoiceCapture
+var _voice_playback: VoicePlayback
 
 
 func _ready() -> void:
@@ -45,6 +47,11 @@ func _ready() -> void:
 	_hud.player_name_hovered.connect(_on_player_name_hovered)
 
 
+func _exit_tree() -> void:
+	if _net_game_id != "" and ClientNet.current_room_id == _net_game_id:
+		ClientNet.current_room_id = ""
+
+
 # Networked entry point. The MapView is built from nodes/edges that arrive
 # in the first game_updated payload (server snapshots the map into the
 # GameRecord at start time).
@@ -57,12 +64,31 @@ func start_networked(game_id: String, local_player: String) -> void:
 	ClientNet.player_removed_signal.connect(_on_net_player_removed)
 	ClientNet.turn_started_signal.connect(_on_net_turn_started)
 	ClientNet.error_received.connect(_on_net_error)
+	ClientNet.voice_frame_signal.connect(_on_voice_frame)
+	ClientNet.report_ack_signal.connect(_on_report_ack)
+	# Spec §18: voice continues from the waiting room into the game.
+	ClientNet.current_room_id = game_id
+	_voice_playback = VoicePlayback.new()
+	add_child(_voice_playback)
+	_voice_capture = VoiceCapture.new()
+	_voice_capture.room_id = game_id
+	add_child(_voice_capture)
 	# Apply any cached state immediately.
 	if ClientNet.games.has(game_id):
 		_on_net_game_updated(game_id, ClientNet.games[game_id])
 	if ClientNet.players_by_game.has(game_id):
 		for name in (ClientNet.players_by_game[game_id] as Dictionary):
 			_on_net_player_updated(game_id, ClientNet.players_by_game[game_id][name])
+
+
+func _on_voice_frame(speaker: String, seq: int, pcm: PackedByteArray) -> void:
+	if _voice_playback != null:
+		_voice_playback.on_frame(speaker, seq, pcm)
+
+
+func _on_report_ack(_report_id: String, ok: bool, message: String) -> void:
+	if not ok:
+		push_warning("Voice report failed: " + message)
 
 
 func _on_net_game_updated(g_id: String, data: Dictionary) -> void:
@@ -383,13 +409,24 @@ func _on_exposed_chip_hovered(node_id: String, is_hovered: bool) -> void:
 
 
 func _on_player_name_clicked(name: String) -> void:
-	var loc: String = _player_location(name)
-	if loc == "":
+	# Spec §18: clicking a player's name opens the report modal. Hover still
+	# highlights the player on the map (see _on_player_name_hovered).
+	if _net_game_id == "":
+		# Hot-seat / replay — no voice room exists; fall back to the legacy
+		# map-center behavior so the click still does something useful.
+		var loc: String = _player_location(name)
+		if loc == "":
+			return
+		var n: MapNode = _find_node_by_id(loc)
+		if n != null:
+			_map_view.center_on(n.position)
+			_map_view.highlight_node(loc, true)
 		return
-	var n: MapNode = _find_node_by_id(loc)
-	if n != null:
-		_map_view.center_on(n.position)
-		_map_view.highlight_node(loc, true)
+	if name == _net_local_player:
+		return
+	var modal: ReportModal = preload("res://scenes/ui/report_modal.tscn").instantiate()
+	add_child(modal)
+	modal.open(_net_game_id, name)
 
 
 func _on_player_name_hovered(name: String, is_hovered: bool) -> void:

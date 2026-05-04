@@ -17,12 +17,20 @@ signal turn_started_signal(game_id: String, current_turn: String, deadline_unix_
 signal error_received(code: String, message: String)
 signal replay_received(game_id: String, game_data: Dictionary, moves: Array)
 signal game_handoff(host: String, port: int, game_id: String)
+signal voice_frame_signal(speaker: String, seq: int, pcm: PackedByteArray)
+signal voice_state_updated_signal(game_id: String, player_name: String, self_muted: bool)
+signal report_ack_signal(report_id: String, ok: bool, message: String)
 
 # Local cache: most-recent payloads per game so newly-arriving scenes can
 # read current state without re-RPCing.
 var games: Dictionary = {} # game_id -> Dictionary (latest game_data)
 var players_by_game: Dictionary = {} # game_id -> { player_name: Dictionary }
 var connected: bool = false
+
+# Tracks which room the local player is "in" for voice purposes (the waiting
+# room or the active game). Set by WaitingRoom / GameBoard on _ready, cleared
+# on leave. Voice autoload reads it when sending self-mute toggles.
+var current_room_id: String = ""
 
 # Handoff retry policy. A freshly-launched ECS game task takes a few seconds
 # before its UDP socket is bound and reachable through the NLB; retry the
@@ -117,6 +125,18 @@ func send_request_replay(game_id: String) -> void:
 	Net.request_replay.rpc_id(1, game_id)
 
 
+func send_voice_frame(game_id: String, seq: int, pcm: PackedByteArray) -> void:
+	Net.voice_frame.rpc_id(1, game_id, seq, pcm)
+
+
+func send_set_self_mute(game_id: String, muted: bool) -> void:
+	Net.set_self_mute.rpc_id(1, game_id, muted)
+
+
+func send_report_player(game_id: String, reported_username: String, reason: String) -> void:
+	Net.report_player.rpc_id(1, game_id, reported_username, reason)
+
+
 # ─────────── Inbound (called by Net's @rpc methods) ───────────
 
 func on_hello_ack(username: String) -> void:
@@ -170,6 +190,24 @@ func on_error(code: String, message: String) -> void:
 
 func on_replay_data(game_id: String, game_data: Dictionary, moves: Array) -> void:
 	emit_signal("replay_received", game_id, game_data, moves)
+
+
+func on_voice_frame(speaker: String, seq: int, pcm: PackedByteArray) -> void:
+	emit_signal("voice_frame_signal", speaker, seq, pcm)
+
+
+func on_voice_state_updated(game_id: String, player_name: String, self_muted: bool) -> void:
+	# Update the cached player dict so HUD/WaitingRoom paint the mic icon
+	# correctly without an extra round trip.
+	if players_by_game.has(game_id):
+		var dict: Dictionary = players_by_game[game_id]
+		if dict.has(player_name):
+			(dict[player_name] as Dictionary)["voice_self_muted"] = self_muted
+	emit_signal("voice_state_updated_signal", game_id, player_name, self_muted)
+
+
+func on_report_ack(report_id: String, ok: bool, message: String) -> void:
+	emit_signal("report_ack_signal", report_id, ok, message)
 
 
 # ─────────── Lobby → game-task handoff ───────────

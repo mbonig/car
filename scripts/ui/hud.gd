@@ -1,7 +1,7 @@
 class_name HUD extends Control
 
 ## Top-bar UI. Shows round, current turn, optional turn timer, list of cops,
-## the Robber line, and the move-log strip.
+## the Robber line (with mic icon, spec §18), and the move-log strip.
 
 signal exposed_chip_clicked(node_id: String)
 signal exposed_chip_hovered(node_id: String, is_hovered: bool)
@@ -12,7 +12,7 @@ signal player_name_hovered(name: String, is_hovered: bool)
 @onready var _turn_label: Label = $Top/Margin/HBox/Turn
 @onready var _timer_label: Label = $Top/Margin/HBox/Timer
 @onready var _cops_box: HBoxContainer = $Top/Margin/HBox/Cops
-@onready var _robber_label: Label = $Top/Margin/HBox/Robber
+@onready var _robber_box: HBoxContainer = $Top/Margin/HBox/Robber
 @onready var _strip: MoveLogStrip = $Bottom/Margin/Strip
 
 var _deadline_unix_ms: int = 0
@@ -35,41 +35,46 @@ func update_state(game: GameRecord, local_player: String) -> void:
 		_turn_label.text = "Waiting on %s" % game.current_turn
 		_turn_label.add_theme_color_override("font_color", Color.WHITE)
 
-	# Cops list — each cop is a hoverable/clickable Button so the player can
-	# locate them on the map by hovering or tapping the name.
 	for c in _cops_box.get_children():
 		c.queue_free()
 	for i in game.cops.size():
-		_cops_box.add_child(_make_player_button(game.cops[i], Const.cop_color(i)))
+		var name: String = game.cops[i]
+		var is_bot: bool = _is_bot(game, name)
+		_cops_box.add_child(_make_row(name, Const.cop_color(i), is_bot))
 
+	for c in _robber_box.get_children():
+		c.queue_free()
 	if game.robber != "":
-		_robber_label.text = "Robber: " + game.robber
-		_robber_label.add_theme_color_override("font_color", Const.ROBBER_COLOR)
-	else:
-		_robber_label.text = ""
+		var prefix := Label.new()
+		prefix.text = "Robber: "
+		prefix.add_theme_color_override("font_color", Const.ROBBER_COLOR)
+		_robber_box.add_child(prefix)
+		_robber_box.add_child(_make_row(game.robber, Const.ROBBER_COLOR, _is_bot(game, game.robber)))
 
 	_strip.set_entries(game.robber_moves)
 
 
-func _make_player_button(name: String, bg: Color) -> Button:
-	var btn := Button.new()
-	btn.text = name
-	btn.flat = false
-	btn.add_theme_color_override("font_color", Color.BLACK)
-	btn.add_theme_color_override("font_hover_color", Color.BLACK)
-	btn.add_theme_color_override("font_pressed_color", Color.BLACK)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.set_corner_radius_all(4)
-	sb.set_content_margin_all(4)
-	btn.add_theme_stylebox_override("normal", sb)
-	var sb_h := sb.duplicate() as StyleBoxFlat
-	sb_h.bg_color = bg.lightened(0.15)
-	btn.add_theme_stylebox_override("hover", sb_h)
+func _make_row(name: String, bg: Color, is_bot: bool) -> HBoxContainer:
+	var on_click := func(n: String):
+		player_name_clicked.emit(n)
+	var row := PlayerRow.build(name, is_bot, bg, "", on_click)
+	# Hover affordance: keep the existing map-highlight behavior tied to the
+	# name button, not the mic icon.
+	var btn: Button = row.get_child(0)
 	btn.mouse_entered.connect(func(): player_name_hovered.emit(name, true))
 	btn.mouse_exited.connect(func(): player_name_hovered.emit(name, false))
-	btn.pressed.connect(func(): player_name_clicked.emit(name))
-	return btn
+	return row
+
+
+func _is_bot(game: GameRecord, name: String) -> bool:
+	# We don't have direct access to the GamePlayer list from GameRecord — read
+	# from ClientNet's per-game cache (waiting room + game both populate it).
+	if not ClientNet.players_by_game.has(game.id):
+		return false
+	var dict: Dictionary = ClientNet.players_by_game[game.id]
+	if not dict.has(name):
+		return false
+	return bool((dict[name] as Dictionary).get("is_bot", false))
 
 
 func set_turn_deadline(deadline_unix_ms: int) -> void:

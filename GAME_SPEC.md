@@ -485,3 +485,18 @@ These are absent from the current game; do not add unless explicitly desired:
 - The "short" classification is the fallback. A move between two nodes that share *no* line types is still classified "short" by the current code, even if neither endpoint has `isShort = true`. Decide whether to keep this fallback or treat it as an error.
 - Bots have perfect knowledge of the Robber's actual location. If the port wants symmetric difficulty, gate bot pathfinding on `EXPOSURE_ROUNDS` (last known position) instead of the live position.
 - The Robber's setup placement increments `round` to 1 even though no `robberMoves` entry is recorded for it. This keeps round numbering aligned with "real" robber turns thereafter.
+
+## 18. Voice Communication
+
+In waiting rooms and during games, there should be live voice communication. 
+
+The overall experience with comms should be the same whether in the Waiting Room or in-game.
+
+Next to each player name there is a microphone icon. Clicking the microphone icon will either mute and unmute the comms, if clicking on oneself. Or, if clicking on another player, will mute/unmute the comms for just yourself. When a user speaks, and their comms are enabled, their respective microphone icon should like up red as they talk. 
+
+Clicking on the player name itself will bring up a modal window that allows the user to report the player for voice comm violation. When reported, a record should be written to a DynamoDB table recording the player name who reported the offense, the player that was reported, the day and time of the offense, the game_id of the game, and a pointer to the voice recording. 
+
+Voice recordings should be stored in S3 and purged after 14 days. 
+
+
+

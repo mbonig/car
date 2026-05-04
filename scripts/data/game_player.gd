@@ -5,6 +5,7 @@ class_name GamePlayer extends Resource
 @export var peer_id: int = 0
 @export var location: String = ""
 @export var is_bot: bool = false
+@export var voice_self_muted: bool = false  # spec §18; broadcast via player_updated
 
 
 func to_dict() -> Dictionary:
@@ -14,6 +15,7 @@ func to_dict() -> Dictionary:
 		"peer_id": peer_id,
 		"location": location,
 		"is_bot": is_bot,
+		"voice_self_muted": voice_self_muted,
 	}
 
 
@@ -24,6 +26,7 @@ static func from_dict(d: Dictionary) -> GamePlayer:
 	p.peer_id = int(d.get("peer_id", 0))
 	p.location = String(d.get("location", ""))
 	p.is_bot = bool(d.get("is_bot", false))
+	p.voice_self_muted = bool(d.get("voice_self_muted", false))
 	return p
 
 

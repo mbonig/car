@@ -68,6 +68,10 @@ Parameters:
     Type: Number
     Default: 30
     Description: Days after which finished-game replays in S3 expire.
+  VoiceReportRetentionDays:
+    Type: Number
+    Default: 14
+    Description: Days after which voice-comms reports (S3 audio + DynamoDB rows) expire. Spec §18 fixes this at 14.
 
 Resources:
 
@@ -95,6 +99,57 @@ Resources:
           - Id: ExpireReplays
             Status: Enabled
             ExpirationInDays: !Ref ReplayRetentionDays
+
+  # Voice-comms moderation: per-report audio clips. Same lifecycle policy as the
+  # DDB rows (14 days, spec §18) so the clip and its metadata vanish together.
+  VoiceRecordingsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-voice-${AWS::AccountId}-${AWS::Region}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireVoiceReports
+            Status: Enabled
+            ExpirationInDays: !Ref VoiceReportRetentionDays
+
+  # Voice-comms moderation: report metadata. DynamoDB TTL on the `ttl` attribute
+  # auto-purges rows after 14 days to match the S3 lifecycle on the audio clip.
+  VoiceReportsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${AWS::StackName}-voice-reports"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: report_id
+          AttributeType: S
+        - AttributeName: reported
+          AttributeType: S
+        - AttributeName: ts
+          AttributeType: N
+      KeySchema:
+        - AttributeName: report_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: reported-index
+          KeySchema:
+            - AttributeName: reported
+              KeyType: HASH
+            - AttributeName: ts
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
 
   Cluster:
     Type: AWS::ECS::Cluster
@@ -184,6 +239,13 @@ Resources:
               - Effect: Allow
                 Action: s3:GetObject
                 Resource: !Sub "arn:aws:s3:::${ReplayBucket}/*"
+              # Voice reports can be filed from the waiting room (lobby task).
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "arn:aws:s3:::${VoiceRecordingsBucket}/*"
+              - Effect: Allow
+                Action: dynamodb:PutItem
+                Resource: !GetAtt VoiceReportsTable.Arn
 
   GameTaskRole:
     Type: AWS::IAM::Role
@@ -211,6 +273,13 @@ Resources:
               - Effect: Allow
                 Action: s3:PutObject
                 Resource: !Sub "arn:aws:s3:::${ReplayBucket}/*"
+              # Voice reports filed during a game write here.
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "arn:aws:s3:::${VoiceRecordingsBucket}/*"
+              - Effect: Allow
+                Action: dynamodb:PutItem
+                Resource: !GetAtt VoiceReportsTable.Arn
 
   # --------------------------------------------------------------------------
   # Networking / NLB
@@ -406,6 +475,10 @@ Resources:
               Value: "http://127.0.0.1:8080"
             - Name: COPS_REPLAY_BUCKET
               Value: !Ref ReplayBucket
+            - Name: COPS_VOICE_BUCKET
+              Value: !Ref VoiceRecordingsBucket
+            - Name: COPS_REPORTS_TABLE
+              Value: !Ref VoiceReportsTable
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -454,6 +527,10 @@ Resources:
               Value: !Ref ListenerPortMax
             - Name: COPS_REPLAY_BUCKET
               Value: !Ref ReplayBucket
+            - Name: COPS_VOICE_BUCKET
+              Value: !Ref VoiceRecordingsBucket
+            - Name: COPS_REPORTS_TABLE
+              Value: !Ref VoiceReportsTable
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -491,6 +568,10 @@ Resources:
               Value: "http://127.0.0.1:8080"
             - Name: COPS_REPLAY_BUCKET
               Value: !Ref ReplayBucket
+            - Name: COPS_VOICE_BUCKET
+              Value: !Ref VoiceRecordingsBucket
+            - Name: COPS_REPORTS_TABLE
+              Value: !Ref VoiceReportsTable
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -511,6 +592,10 @@ Resources:
               Value: !Ref AWS::StackName
             - Name: COPS_REPLAY_BUCKET
               Value: !Ref ReplayBucket
+            - Name: COPS_VOICE_BUCKET
+              Value: !Ref VoiceRecordingsBucket
+            - Name: COPS_REPORTS_TABLE
+              Value: !Ref VoiceReportsTable
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -577,3 +662,7 @@ Outputs:
     Value: !Ref GameTaskSecurityGroup
   ReplayBucketName:
     Value: !Ref ReplayBucket
+  VoiceRecordingsBucketName:
+    Value: !Ref VoiceRecordingsBucket
+  VoiceReportsTableName:
+    Value: !Ref VoiceReportsTable

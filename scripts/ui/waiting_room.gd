@@ -12,6 +12,8 @@ class_name WaitingRoom extends Control
 
 var _game: Dictionary = {}
 var _players: Dictionary = {}
+var _voice_capture: VoiceCapture
+var _voice_playback: VoicePlayback
 
 
 func _ready() -> void:
@@ -24,24 +26,44 @@ func _ready() -> void:
 	ClientNet.player_removed_signal.connect(_on_player_removed)
 	ClientNet.player_updated_signal.connect(_on_player_updated)
 	ClientNet.error_received.connect(_on_error)
+	ClientNet.voice_frame_signal.connect(_on_voice_frame)
+	ClientNet.report_ack_signal.connect(_on_report_ack)
 	# Pull cached state if it's already arrived.
 	if ClientNet.games.has(game_id):
 		_game = ClientNet.games[game_id]
 	if ClientNet.players_by_game.has(game_id):
 		_players = (ClientNet.players_by_game[game_id] as Dictionary).duplicate()
+	# Spec §18: voice in the waiting room is the same experience as in-game.
+	ClientNet.current_room_id = game_id
+	_voice_playback = VoicePlayback.new()
+	add_child(_voice_playback)
+	_voice_capture = VoiceCapture.new()
+	_voice_capture.room_id = game_id
+	add_child(_voice_capture)
 	_refresh()
+
+
+func _exit_tree() -> void:
+	# If we leave WITHOUT going to the game board, clear room id so the Voice
+	# autoload doesn't try to send self-mute toggles to a stale game id.
+	# game_board sets its own current_room_id on entry, so we don't need to
+	# guard against it here.
+	if ClientNet.current_room_id == game_id:
+		ClientNet.current_room_id = ""
 
 
 func _refresh() -> void:
 	for child in _list.get_children():
 		child.queue_free()
+	var creator: String = _game.get("creator", "")
+	var on_name_click := func(n: String):
+		_open_report_modal(n)
 	for name in _players:
 		var p: Dictionary = _players[name]
-		var l := Label.new()
-		var tag: String = " (bot)" if p.get("is_bot", false) else ""
-		var creator_tag: String = " (creator)" if name == _game.get("creator", "") else ""
-		l.text = "• %s%s%s" % [name, tag, creator_tag]
-		_list.add_child(l)
+		var is_bot: bool = bool(p.get("is_bot", false))
+		# Plain neutral background — waiting room has no per-player color yet.
+		var row: HBoxContainer = PlayerRow.build(name, is_bot, Color(0.25, 0.30, 0.40), creator, on_name_click)
+		_list.add_child(row)
 	_balance.text = Const.balance_hint(_players.size())
 	# Only the creator can start / add bots.
 	var is_creator: bool = (Username.username == _game.get("creator", ""))
@@ -96,6 +118,25 @@ func _on_player_updated(g_id: String, p: Dictionary) -> void:
 
 func _on_error(_code: String, message: String) -> void:
 	_status.text = "Error: " + message
+
+
+func _on_voice_frame(speaker: String, seq: int, pcm: PackedByteArray) -> void:
+	if _voice_playback != null:
+		_voice_playback.on_frame(speaker, seq, pcm)
+
+
+func _on_report_ack(_report_id: String, ok: bool, message: String) -> void:
+	_status.text = "Report submitted." if ok else ("Report failed: " + message)
+
+
+func _open_report_modal(reported: String) -> void:
+	# Skip self-clicks (own name button does open the modal so the player can
+	# easily dismiss it; spec §18 doesn't say either way, prefer terse).
+	if reported == Username.username:
+		return
+	var modal: ReportModal = preload("res://scenes/ui/report_modal.tscn").instantiate()
+	add_child(modal)
+	modal.open(game_id, reported)
 
 
 func _go_to_game_board() -> void:

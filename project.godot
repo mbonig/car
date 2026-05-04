@@ -22,6 +22,12 @@ Username="*res://scripts/username.gd"
 Net="*res://scripts/net/net.gd"
 ServerLobby="*res://scripts/net/server_lobby.gd"
 ClientNet="*res://scripts/net/client_net.gd"
+Voice="*res://scripts/voice/voice_state.gd"
+
+[audio]
+
+driver/enable_input=true
+buses/default_bus_layout="res://scripts/voice/default_bus_layout.tres"
 
 [display]
 

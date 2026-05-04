@@ -51,9 +51,9 @@ layout_mode = 2
 [node name="VSep4" type="VSeparator" parent="Top/Margin/HBox"]
 layout_mode = 2
 
-[node name="Robber" type="Label" parent="Top/Margin/HBox"]
+[node name="Robber" type="HBoxContainer" parent="Top/Margin/HBox"]
 layout_mode = 2
-text = ""
+theme_override_constants/separation = 4
 
 [node name="Bottom" type="PanelContainer" parent="."]
 anchor_top = 1.0
