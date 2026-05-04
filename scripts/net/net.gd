@@ -103,6 +103,18 @@ func report_player(game_id: String, reported_username: String, reason: String) -
 	ServerLobby.handle_report_player(multiplayer.get_remote_sender_id(), game_id, reported_username, reason)
 
 
+# ───── Highlighters (spec §19) ─────
+# Cops broadcast a screen-space pointer to coordinate verbally. Position is in
+# MapView world coordinates; the server fans it out to every other peer in the
+# game (including the robber per spec). Drops are fine — these are
+# unreliable_ordered.
+
+@rpc("any_peer", "unreliable_ordered")
+func update_highlighter(game_id: String, x: float, y: float) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_update_highlighter(multiplayer.get_remote_sender_id(), game_id, x, y)
+
+
 # ───────────────────────── Server → Client ─────────────────────────
 
 @rpc("authority", "reliable")
@@ -199,3 +211,11 @@ func voice_state_updated(game_id: String, player_name: String, self_muted: bool)
 func report_ack(report_id: String, ok: bool, message: String) -> void:
 	if multiplayer.is_server(): return
 	ClientNet.on_report_ack(report_id, ok, message)
+
+
+# ───── Highlighters (server → client, spec §19) ─────
+
+@rpc("authority", "unreliable_ordered")
+func highlighter_relay(player_name: String, x: float, y: float) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_highlighter_relay(player_name, x, y)

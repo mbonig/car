@@ -296,6 +296,13 @@ func handle_report_player(peer_id: int, game_id: String, reported_username: Stri
 	(games[game_id] as ServerGame).handle_report_player(peer_id, reported_username, reason)
 
 
+func handle_update_highlighter(peer_id: int, game_id: String, x: float, y: float) -> void:
+	# Unreliable channel — bail silently on bad inputs to avoid log noise.
+	if not games.has(game_id):
+		return
+	(games[game_id] as ServerGame).handle_highlighter(peer_id, x, y)
+
+
 # Called by ServerGame.handle_report_player after it snapshots the rolling
 # audio. Talks to the sidecar (which does the S3 + DDB writes) and acks the
 # reporter with the resulting report_id.

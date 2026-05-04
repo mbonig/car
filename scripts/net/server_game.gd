@@ -243,6 +243,23 @@ func _voice_report_error(peer_id: int, code: String, message: String) -> void:
 	Net.error_msg.rpc_id(peer_id, code, message)
 
 
+# ───── Highlighters (spec §19) ─────
+
+func handle_highlighter(sender_peer_id: int, x: float, y: float) -> void:
+	var speaker: String = ServerLobby.username_for_peer(sender_peer_id)
+	if speaker == "":
+		return
+	if speaker == game.robber:
+		return
+	var p: GamePlayer = get_player(speaker)
+	if p == null or p.is_bot:
+		return
+	for peer_id in connected_peers:
+		if peer_id == sender_peer_id:
+			continue
+		Net.highlighter_relay.rpc_id(peer_id, speaker, x, y)
+
+
 # Game-task mode: the game is constructed at task boot but the turn timer
 # stays paused until the first peer authenticates, so bots and turn timeouts
 # don't burn through moves while clients are still reconnecting.

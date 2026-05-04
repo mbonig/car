@@ -20,6 +20,8 @@ signal replay_requested(game_id: String)
 @onready var _pass_btn: Button = $UI/PassOverlay/Center/VBox/Btn
 
 const PlayerPieceScene := preload("res://scenes/game/player_piece.tscn")
+const HighlighterScene := preload("res://scenes/game/highlighter.tscn")
+const HIGHLIGHTER_SEND_HZ: float = 30.0
 
 var _local_game: LocalGame = null
 var _viewer: String = "" # whose view we're currently rendering (hot-seat)
@@ -34,13 +36,24 @@ var _net_map: GameMap = null
 var _voice_capture: VoiceCapture
 var _voice_playback: VoicePlayback
 
+# Highlighter state (spec §19). Cops broadcast their cursor; remote pointers
+# are drawn under MapView's pieces root.
+var _highlighters: Dictionary = {} # player_name -> Highlighter
+var _hovered_node_id: String = ""
+var _hl_send_accum: float = 0.0
+var _hl_last_sent_pos: Vector2 = Vector2.INF
+var _cursor_overridden: bool = false
+
 
 func _ready() -> void:
+	set_process(true)
 	_winner_overlay.close_requested.connect(_on_back)
 	_winner_overlay.replay_requested.connect(_on_replay)
 	_pass_btn.pressed.connect(_on_pass_acknowledged)
 	_pass_overlay.visible = false
 	_map_view.node_clicked.connect(_on_node_clicked)
+	_map_view.node_hovered.connect(_on_hl_node_hovered)
+	_map_view.node_unhovered.connect(_on_hl_node_unhovered)
 	_hud.exposed_chip_clicked.connect(_on_exposed_chip_clicked)
 	_hud.exposed_chip_hovered.connect(_on_exposed_chip_hovered)
 	_hud.player_name_clicked.connect(_on_player_name_clicked)
@@ -50,6 +63,9 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _net_game_id != "" and ClientNet.current_room_id == _net_game_id:
 		ClientNet.current_room_id = ""
+	if _cursor_overridden:
+		Input.set_default_cursor_shape(Input.CURSOR_ARROW)
+		_cursor_overridden = false
 
 
 # Networked entry point. The MapView is built from nodes/edges that arrive
@@ -66,6 +82,7 @@ func start_networked(game_id: String, local_player: String) -> void:
 	ClientNet.error_received.connect(_on_net_error)
 	ClientNet.voice_frame_signal.connect(_on_voice_frame)
 	ClientNet.report_ack_signal.connect(_on_report_ack)
+	ClientNet.highlighter_updated_signal.connect(_on_net_highlighter)
 	# Spec §18: voice continues from the waiting room into the game.
 	ClientNet.current_room_id = game_id
 	_voice_playback = VoicePlayback.new()
@@ -122,6 +139,9 @@ func _on_net_player_removed(g_id: String, name: String) -> void:
 	if g_id != _net_game_id:
 		return
 	_net_players.erase(name)
+	if _highlighters.has(name):
+		(_highlighters[name] as Node).queue_free()
+		_highlighters.erase(name)
 	_render_networked()
 
 
@@ -133,6 +153,74 @@ func _on_net_turn_started(g_id: String, _current_turn: String, deadline_unix_ms:
 
 func _on_net_error(_code: String, message: String) -> void:
 	push_warning("Server error: " + message)
+
+
+func _on_hl_node_hovered(node_id: String) -> void:
+	_hovered_node_id = node_id
+
+
+func _on_hl_node_unhovered(node_id: String) -> void:
+	if _hovered_node_id == node_id:
+		_hovered_node_id = ""
+
+
+func _on_net_highlighter(player_name: String, world_pos: Vector2) -> void:
+	if _net_game == null:
+		return
+	if player_name == _net_local_player:
+		return
+	var hl: Highlighter = _highlighters.get(player_name, null)
+	if hl == null:
+		hl = HighlighterScene.instantiate()
+		hl.setup(player_name, _color_for(player_name, _net_game))
+		_map_view.get_pieces_root().add_child(hl)
+		_highlighters[player_name] = hl
+	hl.position = world_pos
+
+
+func _process(delta: float) -> void:
+	if _net_game_id == "" or _net_game == null:
+		return
+	if _net_game.status == Const.STATUS_FINISHED:
+		_set_cursor_override(false)
+		return
+	# Only cops produce a highlighter (spec §19).
+	if _net_local_player == _net_game.robber:
+		return
+	if not _net_game.cops.has(_net_local_player):
+		return
+	# Suppress sending while hovered over a node during our own turn so the
+	# user can click to move; switch the cursor to a pointing-hand affordance.
+	var our_turn_over_node: bool = _net_game.current_turn == _net_local_player and _hovered_node_id != ""
+	_set_cursor_override(our_turn_over_node)
+	if our_turn_over_node:
+		return
+	# Don't send when our window isn't focused or the cursor is outside the
+	# viewport — the reported mouse position is meaningless in those cases and
+	# would teleport the remote highlighter offscreen.
+	var win: Window = get_window()
+	if win == null or not win.has_focus():
+		return
+	var vp: Viewport = get_viewport()
+	if not vp.get_visible_rect().has_point(vp.get_mouse_position()):
+		return
+	_hl_send_accum += delta
+	if _hl_send_accum < 1.0 / HIGHLIGHTER_SEND_HZ:
+		return
+	_hl_send_accum = 0.0
+	var p: Vector2 = _map_view.get_camera().get_global_mouse_position()
+	# No distance gate: unreliable_ordered drops packets, so emitting at the
+	# steady throttle rate keeps the receiver's view from drifting when the
+	# cursor stops or leaves the canvas.
+	_hl_last_sent_pos = p
+	ClientNet.send_update_highlighter(_net_game_id, p)
+
+
+func _set_cursor_override(on: bool) -> void:
+	if on == _cursor_overridden:
+		return
+	_cursor_overridden = on
+	Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if on else Input.CURSOR_ARROW)
 
 
 func _render_networked() -> void:
@@ -365,7 +453,7 @@ func _swap_to_replay() -> void:
 # Sweep root of any stray scene nodes left over from earlier transitions.
 # Anything that isn't an autoload or the SceneTree's edited_scene_root is
 # fair game — these are the leak targets.
-const _AUTOLOAD_NAMES := ["Const", "Username", "Net", "ServerLobby", "ClientNet"]
+const _AUTOLOAD_NAMES := ["Const", "Username", "Net", "ServerLobby", "ClientNet", "Voice"]
 
 
 static func _purge_stale_scene_nodes(tree: SceneTree) -> void:

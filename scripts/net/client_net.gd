@@ -20,6 +20,7 @@ signal game_handoff(host: String, port: int, game_id: String)
 signal voice_frame_signal(speaker: String, seq: int, pcm: PackedByteArray)
 signal voice_state_updated_signal(game_id: String, player_name: String, self_muted: bool)
 signal report_ack_signal(report_id: String, ok: bool, message: String)
+signal highlighter_updated_signal(player_name: String, world_pos: Vector2)
 
 # Local cache: most-recent payloads per game so newly-arriving scenes can
 # read current state without re-RPCing.
@@ -137,6 +138,10 @@ func send_report_player(game_id: String, reported_username: String, reason: Stri
 	Net.report_player.rpc_id(1, game_id, reported_username, reason)
 
 
+func send_update_highlighter(game_id: String, world_pos: Vector2) -> void:
+	Net.update_highlighter.rpc_id(1, game_id, world_pos.x, world_pos.y)
+
+
 # ─────────── Inbound (called by Net's @rpc methods) ───────────
 
 func on_hello_ack(username: String) -> void:
@@ -208,6 +213,10 @@ func on_voice_state_updated(game_id: String, player_name: String, self_muted: bo
 
 func on_report_ack(report_id: String, ok: bool, message: String) -> void:
 	emit_signal("report_ack_signal", report_id, ok, message)
+
+
+func on_highlighter_relay(player_name: String, x: float, y: float) -> void:
+	emit_signal("highlighter_updated_signal", player_name, Vector2(x, y))
 
 
 # ─────────── Lobby → game-task handoff ───────────

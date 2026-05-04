@@ -1,0 +1,36 @@
+class_name Highlighter extends Node2D
+
+## A remote player's on-screen pointer (spec §19). Drawn in world coordinates
+## under MapView's pieces root so it inherits the camera transform. Tip is
+## anchored at local (0, 0); the silhouette extends down-and-right like a
+## standard OS cursor pointing up-left.
+
+const ARROW_LEN: float = 38.0
+const ARROW_WIDTH: float = 22.0
+const OUTLINE: float = 2.0
+const LABEL_FONT_SIZE: int = 16
+const LABEL_OFFSET: Vector2 = Vector2(6, 44)
+
+var _label: String = ""
+var _color: Color = Color.WHITE
+
+
+func setup(player_name: String, color: Color) -> void:
+	_label = player_name.substr(0, 1).to_upper() if player_name != "" else ""
+	_color = color
+	queue_redraw()
+
+
+func _draw() -> void:
+	var tip := Vector2.ZERO
+	var right := Vector2(ARROW_WIDTH, ARROW_LEN * 0.75)
+	var down := Vector2(ARROW_WIDTH * 0.45, ARROW_LEN)
+	var pts := PackedVector2Array([tip, right, down])
+	# Black outline first, then filled fill — drawn slightly larger by stroking.
+	draw_colored_polygon(pts, _color)
+	draw_polyline(PackedVector2Array([tip, right, down, tip]), Color.BLACK, OUTLINE, true)
+	if _label != "":
+		var font: Font = ThemeDB.fallback_font
+		# Shadow for readability on light terrain.
+		draw_string(font, LABEL_OFFSET + Vector2(1, 1), _label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, Color(0, 0, 0, 0.85))
+		draw_string(font, LABEL_OFFSET, _label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, _color)

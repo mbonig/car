@@ -11,6 +11,7 @@ class_name MapView extends Node2D
 
 signal node_clicked(node_id: String)
 signal node_hovered(node_id: String)
+signal node_unhovered(node_id: String)
 signal canvas_clicked(world_pos: Vector2)
 
 const NodeViewScene := preload("res://scenes/game/node_view.tscn")
@@ -68,6 +69,7 @@ func _add_node_view(n: MapNode) -> void:
 	nv.set_node_data(n)
 	nv.connect("clicked", Callable(self, "_on_node_clicked").bind(n.id))
 	nv.connect("hovered", Callable(self, "_on_node_hovered").bind(n.id))
+	nv.connect("unhovered", Callable(self, "_on_node_unhovered").bind(n.id))
 	_nodes_root.add_child(nv)
 	_node_views[n.id] = nv
 
@@ -178,6 +180,10 @@ func _on_node_clicked(node_id: String) -> void:
 
 func _on_node_hovered(node_id: String) -> void:
 	node_hovered.emit(node_id)
+
+
+func _on_node_unhovered(node_id: String) -> void:
+	node_unhovered.emit(node_id)
 
 
 func center_on(world_pos: Vector2) -> void:

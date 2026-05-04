@@ -498,5 +498,11 @@ Clicking on the player name itself will bring up a modal window that allows the 
 
 Voice recordings should be stored in S3 and purged after 14 days. 
 
+## 19. In game highlighting
 
+To better describe locations and nodes in the game, each player gets to control a highlighter. All players see all other player's highlighters, except for the robber. So only cops get highlighters. The position of the highlighter is shared in real-time to all other players. The highlighter should be an arrow that is colored the same as the player's avatar/button color. 
+
+On desktops with a mouse, this highlighter is controlled with mouse movements. On mobile, there is a button in the lower left that the player must press and hold. This 'activates' the highlighter and allows the user to move the highligther around the screen by dragging another finger. Releasing the button in the lower left freezes the highlighter in the current position.
+
+In desktop, the highlighter should not interfere with the player selecting a node (if it is the player's turn). So, when it's the player's turn, then moving the cursor/highlighter over a node stops controlling the highlighter and switches to a finger which allows the user to select the node for movement.
 

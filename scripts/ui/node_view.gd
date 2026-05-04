@@ -2,6 +2,7 @@ class_name NodeView extends Node2D
 
 signal clicked
 signal hovered
+signal unhovered
 
 const RADIUS: float = 48.0
 const HIT_RADIUS: float = 56.0
@@ -20,7 +21,8 @@ func _ready() -> void:
 		hovered.emit())
 	$Area2D.mouse_exited.connect(func():
 		_hover = false
-		queue_redraw())
+		queue_redraw()
+		unhovered.emit())
 	($Area2D/Shape as CollisionShape2D).shape = CircleShape2D.new()
 	(($Area2D/Shape as CollisionShape2D).shape as CircleShape2D).radius = HIT_RADIUS
 
