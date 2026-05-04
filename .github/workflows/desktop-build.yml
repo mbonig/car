@@ -1,0 +1,70 @@
+name: Build desktop artifacts
+
+# Builds Windows + Linux x86_64 release binaries from the Godot project. Runs:
+#   - on every `v*` tag (alongside deploy-stack.yml — same trigger), attaching
+#     artifacts to the corresponding GitHub Release.
+#   - on manual workflow_dispatch for ad-hoc builds.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed for action-gh-release to attach assets
+
+env:
+  GODOT_VERSION: 4.6.1
+
+jobs:
+  build:
+    name: Export Windows + Linux x86_64
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Godot ${{ env.GODOT_VERSION }} + export templates
+        run: |
+          set -eu
+          BASE="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          curl -fsSL -o /tmp/godot.zip "${BASE}/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo mv /tmp/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64 /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+          curl -fsSL -o /tmp/templates.tpz "${BASE}/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          unzip -q /tmp/templates.tpz -d /tmp/templates-extract
+          mv /tmp/templates-extract/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+          godot --version
+
+      - name: Build desktop binaries
+        env:
+          GODOT: godot
+        run: bash scripts/build_desktop.sh
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cops-linux-x86_64
+          path: |
+            build/cops_linux.x86_64
+            build/cops_linux.pck
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cops-windows-x86_64
+          path: |
+            build/cops_windows.exe
+            build/cops_windows.pck
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build/cops_linux.x86_64
+            build/cops_linux.pck
+            build/cops_windows.exe
+            build/cops_windows.pck

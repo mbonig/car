@@ -16,3 +16,6 @@ export_presets.cfg.local
 
 # Rust sidecar build artifacts.
 sidecar/target/
+
+# Desktop export outputs (scripts/build_desktop.sh).
+build/
