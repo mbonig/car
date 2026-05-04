@@ -175,3 +175,18 @@ func get_listing_dict() -> Dictionary:
 		"status": game.status,
 		"players": players.size(),
 	}
+
+
+# Game-task mode: the game is constructed at task boot but the turn timer
+# stays paused until the first peer authenticates, so bots and turn timeouts
+# don't burn through moves while clients are still reconnecting.
+func kick_off_if_idle() -> void:
+	if game.status == Const.STATUS_FINISHED:
+		return
+	if turn_deadline_unix_ms != 0:
+		return
+	_broadcast_state()
+	_start_turn_timer()
+	var p: GamePlayer = get_player(game.current_turn)
+	if p != null and p.is_bot:
+		_bot.call_deferred("take_bot_turn", p.player_name)

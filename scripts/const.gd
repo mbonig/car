@@ -35,6 +35,12 @@ const LONG_LINE_COLOR: Color = Color("#e74c3c")
 
 const DEFAULT_SERVER_HOST: String = "127.0.0.1"
 const DEFAULT_SERVER_PORT: int = 24565
+const DEFAULT_HEALTH_PORT: int = 4434
+const DEFAULT_SIDECAR_URL: String = "http://127.0.0.1:8080"
+
+const MODE_DEV: String = "dev"        # monolithic local server, lobby + games in one process
+const MODE_LOBBY: String = "lobby"    # ECS lobby task, provisions game tasks via sidecar
+const MODE_GAME: String = "game"      # ECS per-game task, single ServerGame loaded from env
 
 
 # The server endpoint is not a per-player choice — it's baked at build time so
@@ -62,6 +68,49 @@ static func server_port() -> int:
 	if typeof(setting_v) == TYPE_INT and int(setting_v) > 0:
 		return int(setting_v)
 	return DEFAULT_SERVER_PORT
+
+
+# The mode the running server is in. Cloud task definitions set COPS_MODE; an
+# unset env var means local dev (monolithic --server). The values are
+# intentionally lowercase to match what the ECS task definition emits.
+static func server_mode() -> String:
+	var v := OS.get_environment("COPS_MODE")
+	if v == MODE_LOBBY or v == MODE_GAME:
+		return v
+	return MODE_DEV
+
+
+static func server_listen_port() -> int:
+	# The server-side listen port. Cloud uses COPS_PORT; dev uses the same
+	# default as the client config (24565) so a local round-trip works.
+	var v := OS.get_environment("COPS_PORT")
+	if v != "":
+		return int(v)
+	return DEFAULT_SERVER_PORT
+
+
+static func health_port() -> int:
+	var v := OS.get_environment("COPS_HEALTH_PORT")
+	if v != "":
+		return int(v)
+	return DEFAULT_HEALTH_PORT
+
+
+static func sidecar_url() -> String:
+	var v := OS.get_environment("COPS_SIDECAR_URL")
+	return v if v != "" else DEFAULT_SIDECAR_URL
+
+
+# Game-task bootstrap env vars. Set by the sidecar's RunTask container
+# overrides; absent in lobby and dev modes.
+static func game_id_env() -> String: return OS.get_environment("COPS_GAME_ID")
+static func game_name_env() -> String: return OS.get_environment("COPS_GAME_NAME")
+static func map_key_env() -> String: return OS.get_environment("COPS_MAP_KEY")
+static func creator_env() -> String: return OS.get_environment("COPS_CREATOR")
+static func expected_players_env() -> String: return OS.get_environment("COPS_EXPECTED_PLAYERS")
+static func bots_env() -> String: return OS.get_environment("COPS_BOTS")
+static func listener_arn_env() -> String: return OS.get_environment("COPS_LISTENER_ARN")
+static func tg_arn_env() -> String: return OS.get_environment("COPS_TG_ARN")
 
 
 static func cop_color(index: int) -> Color:

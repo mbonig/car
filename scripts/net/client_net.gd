@@ -16,12 +16,30 @@ signal game_updated_signal(game_id: String, game_data: Dictionary)
 signal turn_started_signal(game_id: String, current_turn: String, deadline_unix_ms: int)
 signal error_received(code: String, message: String)
 signal replay_received(game_id: String, game_data: Dictionary, moves: Array)
+signal game_handoff(host: String, port: int, game_id: String)
 
 # Local cache: most-recent payloads per game so newly-arriving scenes can
 # read current state without re-RPCing.
 var games: Dictionary = {} # game_id -> Dictionary (latest game_data)
 var players_by_game: Dictionary = {} # game_id -> { player_name: Dictionary }
 var connected: bool = false
+
+# Handoff retry policy. A freshly-launched ECS game task takes a few seconds
+# before its UDP socket is bound and reachable through the NLB; retry the
+# client connect a handful of times with a poll-based timeout shorter than
+# ENet's internal ~5s failure declaration so we can bounce without the user
+# falling back to the lobby UI.
+const RECONNECT_MAX_ATTEMPTS := 5
+const RECONNECT_ATTEMPT_TIMEOUT := 3.0
+const RECONNECT_RETRY_DELAY := 5.0
+
+# Token issued by the lobby's game_assigned RPC. Read once on the next
+# successful connection (handoff to the game task) and consumed.
+var pending_hello_token: String = ""
+# Suppress connection_state_changed("disconnected") while we're closing the
+# lobby peer to swap to a game task — UI scenes treat "disconnected" as a
+# user-facing failure and we don't want them to bounce mid-handoff.
+var _swapping_servers: bool = false
 
 
 func _ready() -> void:
@@ -52,7 +70,11 @@ func disconnect_from_server() -> void:
 # ─────────── Outbound (client → server) helpers ───────────
 
 func send_hello(username: String) -> void:
-	Net.hello.rpc_id(1, username)
+	Net.hello.rpc_id(1, username, "")
+
+
+func send_hello_with_token(username: String, token: String) -> void:
+	Net.hello.rpc_id(1, username, token)
 
 
 func send_list_games() -> void:
@@ -150,11 +172,87 @@ func on_replay_data(game_id: String, game_data: Dictionary, moves: Array) -> voi
 	emit_signal("replay_received", game_id, game_data, moves)
 
 
+# ─────────── Lobby → game-task handoff ───────────
+
+# Called when the lobby sends Net.game_assigned. Closes the current peer,
+# reconnects to the assigned host:port with retries, and re-sends hello with
+# the lobby-issued token. UI scenes don't need to handle this directly — the
+# new server will broadcast game_updated/turn_started as usual once the
+# handshake completes.
+func handle_game_assigned(host: String, port: int, token: String, game_id: String) -> void:
+	pending_hello_token = token
+	_swapping_servers = true
+	emit_signal("game_handoff", host, port, game_id)
+	if multiplayer.multiplayer_peer != null:
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = null
+	connected = false
+	# Wait one frame so ENet finishes tearing down before we rebind.
+	await get_tree().process_frame
+
+	var resolved := _resolve_ipv4(host)
+	print("[ClientNet] Handoff → %s (%s):%d game=%s" % [host, resolved, port, game_id])
+	for attempt in range(1, RECONNECT_MAX_ATTEMPTS + 1):
+		var peer := ENetMultiplayerPeer.new()
+		var err := peer.create_client(resolved, port)
+		if err != OK:
+			push_warning("[ClientNet] handoff create_client err=%d attempt %d/%d" % [err, attempt, RECONNECT_MAX_ATTEMPTS])
+			if attempt < RECONNECT_MAX_ATTEMPTS:
+				await get_tree().create_timer(RECONNECT_RETRY_DELAY).timeout
+			continue
+		multiplayer.multiplayer_peer = peer
+		emit_signal("connection_state_changed", "connecting")
+		var outcome := await _wait_for_peer_outcome(peer, RECONNECT_ATTEMPT_TIMEOUT)
+		if outcome == "connected":
+			_swapping_servers = false
+			return
+		peer.close()
+		if multiplayer.multiplayer_peer == peer:
+			multiplayer.multiplayer_peer = null
+		if attempt < RECONNECT_MAX_ATTEMPTS:
+			push_warning("[ClientNet] handoff %s — attempt %d/%d; retrying in %.1fs" % [outcome, attempt, RECONNECT_MAX_ATTEMPTS, RECONNECT_RETRY_DELAY])
+			await get_tree().create_timer(RECONNECT_RETRY_DELAY).timeout
+	push_error("[ClientNet] handoff exhausted %d attempts to %s:%d" % [RECONNECT_MAX_ATTEMPTS, host, port])
+	_swapping_servers = false
+	emit_signal("connection_state_changed", "error")
+
+
+func _resolve_ipv4(host: String) -> String:
+	# Force IPv4 so a DNS64-synthesized AAAA for an IPv4-only NLB doesn't get
+	# silently dropped by an upstream resolver.
+	if host.is_valid_ip_address():
+		return host
+	var addrs := IP.resolve_hostname_addresses(host, IP.TYPE_IPV4)
+	if addrs.is_empty():
+		return host
+	return addrs[0]
+
+
+func _wait_for_peer_outcome(peer: ENetMultiplayerPeer, timeout: float) -> String:
+	# Poll faster than ENet's internal ~5s failure declaration so we can issue
+	# another attempt before the user notices.
+	var deadline := Time.get_ticks_msec() + int(timeout * 1000.0)
+	while Time.get_ticks_msec() < deadline:
+		var status := peer.get_connection_status()
+		if status == MultiplayerPeer.CONNECTION_CONNECTED:
+			return "connected"
+		if status == MultiplayerPeer.CONNECTION_DISCONNECTED:
+			return "failed"
+		await get_tree().process_frame
+	return "timeout"
+
+
 # ─────────── Multiplayer signals ───────────
 
 func _on_connected() -> void:
 	connected = true
 	emit_signal("connection_state_changed", "connected")
+	# Handoff: re-authenticate to the game task automatically with the
+	# lobby-issued token. UI scenes are unaware of the swap.
+	if pending_hello_token != "" and Username.has_name():
+		var t := pending_hello_token
+		pending_hello_token = ""
+		send_hello_with_token(Username.username, t)
 
 
 func _on_connection_failed() -> void:
@@ -164,4 +262,6 @@ func _on_connection_failed() -> void:
 
 func _on_server_disconnected() -> void:
 	connected = false
+	if _swapping_servers:
+		return
 	emit_signal("connection_state_changed", "disconnected")

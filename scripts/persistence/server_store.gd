@@ -29,6 +29,11 @@ static func _ensure_game_dir(game_id: String) -> void:
 
 
 static func save_game(game: GameRecord, players: Array) -> int:
+	# Lobby mode never owns games long enough to need disk persistence (start
+	# hands them off to a per-game task and forgets). Skip explicitly so a
+	# stray write from new code can't litter the lobby's filesystem.
+	if Const.server_mode() == Const.MODE_LOBBY:
+		return OK
 	_ensure_game_dir(game.id)
 	var f := FileAccess.open(_game_dir(game.id) + "/game.json", FileAccess.WRITE)
 	if f == null:
@@ -70,6 +75,8 @@ static func load_game(game_id: String) -> Dictionary:
 
 
 static func append_move(game_id: String, action: MoveAction) -> int:
+	if Const.server_mode() == Const.MODE_LOBBY:
+		return OK
 	_ensure_game_dir(game_id)
 	var path := _game_dir(game_id) + "/moves.log"
 	var f := FileAccess.open(path, FileAccess.READ_WRITE) if FileAccess.file_exists(path) else FileAccess.open(path, FileAccess.WRITE)

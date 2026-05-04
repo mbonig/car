@@ -12,6 +12,8 @@ config/description="Asymmetric turn-based hidden-information board game (Godot p
 run/main_scene="res://scenes/boot/boot.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/icon="res://icon.svg"
+network/server_host="car-dev-nlb-eec1fe60639ea586.elb.us-east-1.amazonaws.com"
+network/server_port=24565
 
 [autoload]
 

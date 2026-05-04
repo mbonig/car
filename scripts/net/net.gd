@@ -16,9 +16,9 @@ extends Node
 # ───────────────────────── Client → Server ─────────────────────────
 
 @rpc("any_peer", "reliable")
-func hello(username: String) -> void:
+func hello(username: String, token: String = "") -> void:
 	if not multiplayer.is_server(): return
-	ServerLobby.handle_hello(multiplayer.get_remote_sender_id(), username)
+	ServerLobby.handle_hello(multiplayer.get_remote_sender_id(), username, token)
 
 
 @rpc("any_peer", "reliable")
@@ -147,3 +147,13 @@ func error_msg(code: String, message: String) -> void:
 func replay_data(game_id: String, game_data: Dictionary, moves: Array) -> void:
 	if multiplayer.is_server(): return
 	ClientNet.on_replay_data(game_id, game_data, moves)
+
+
+# Lobby → client handoff: the lobby has provisioned a per-game ECS task and
+# the client should reconnect to it with the supplied token. Cloud only;
+# in dev mode the server runs handle_start_game in-process and never sends
+# this RPC. See ClientNet.handle_game_assigned for the reconnect logic.
+@rpc("authority", "reliable")
+func game_assigned(host: String, port: int, token: String, game_id: String) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.handle_game_assigned(host, port, token, game_id)

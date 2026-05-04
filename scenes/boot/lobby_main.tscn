@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://bsrvmainv1lobbym"]
+
+[ext_resource type="Script" path="res://scripts/net/lobby_main.gd" id="1_lm"]
+
+[node name="LobbyMain" type="Node"]
+script = ExtResource("1_lm")

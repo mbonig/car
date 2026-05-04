@@ -6,42 +6,102 @@ extends Node
 ##
 ## Only does work when running as the server (multiplayer.is_server()). On
 ## client builds the autoload still loads but does nothing.
+##
+## Runs in three modes (via Const.server_mode()):
+##   - dev   : local monolithic server. Owns lobby state AND ServerGame
+##             instances in-process. Behaves the same as before the cloud port.
+##   - lobby : ECS lobby task. Owns lobby state only; handle_start_game calls
+##             the sidecar to provision a per-game ECS task and hands clients
+##             off to it via the `game_assigned` RPC. No local ServerGame
+##             instances are kept past start_game.
+##   - game  : ECS per-game task. game_main.gd populates `games` with the
+##             single ServerGame for this task and `expected_tokens` with the
+##             per-player auth tokens minted by the lobby. handle_hello
+##             validates the token; the rest of the dispatcher (move,
+##             leave, replay-via-cache) is unchanged.
 
 var peer_to_username: Dictionary = {} # peer_id (int) -> username (String)
 var username_to_peer: Dictionary = {} # username -> peer_id
 var games: Dictionary = {} # game_id -> ServerGame
 var maps: Dictionary = {} # map_key -> GameMap (cached for create_game)
 
+# Lobby-mode state. game_id -> { username: token } (per-player). Used to build
+# the sidecar /provision-game payload at start time and to distribute tokens
+# via the game_assigned RPC.
+var game_player_tokens: Dictionary = {}
+
+# Game-mode state. Populated by game_main.gd at boot. username -> token. Empty
+# in any other mode (no token required).
+var expected_tokens: Dictionary = {}
+
+# Tracks whether each game's turn timer has been kicked off after the first
+# peer authenticates (game-task mode only; in dev/lobby this stays empty).
+var _kicked_games: Dictionary = {} # game_id -> bool
+
 
 func _ready() -> void:
 	# Bundled maps load on both server and client (clients use them for the
 	# lobby's map picker). Cheap, so always do it.
 	_load_bundled_maps()
-	# TtlPurger only runs on the server (client never enters the
-	# games-finished cleanup path). Add lazily when --server is detected.
-	if "--server" in OS.get_cmdline_user_args():
+	# TtlPurger only makes sense in dev mode (lobby owns no games; per-game
+	# tasks self-terminate when the match ends).
+	if "--server" in OS.get_cmdline_user_args() and Const.server_mode() == Const.MODE_DEV:
 		add_child(TtlPurger.new())
 
 
 # Public entry points called by Net's @rpc methods. Each takes the calling
 # peer_id; we look up the username and never trust client-provided names.
 
-func handle_hello(peer_id: int, username: String) -> void:
+func handle_hello(peer_id: int, username: String, token: String = "") -> void:
 	username = username.strip_edges()
 	if username == "":
 		Net.hello_rejected.rpc_id(peer_id, "empty_name")
 		return
-	# If this username is already actively connected to another peer, reject.
+	# Game-task mode: require a token that matches what the lobby minted.
+	if not expected_tokens.is_empty():
+		var expected: String = expected_tokens.get(username, "")
+		if expected == "" or token != expected:
+			Net.hello_rejected.rpc_id(peer_id, "bad_token")
+			return
+	# Re-using a username on a different peer (lobby-mode lobby) is a
+	# rejection; in game-task mode we treat it as a reconnect for the same
+	# player and update the mapping.
 	if username_to_peer.has(username) and username_to_peer[username] != peer_id:
-		Net.hello_rejected.rpc_id(peer_id, "name_taken")
-		return
+		if expected_tokens.is_empty():
+			Net.hello_rejected.rpc_id(peer_id, "name_taken")
+			return
+		# Game-task reconnect: drop the stale peer mapping.
+		var old_peer: int = username_to_peer[username]
+		peer_to_username.erase(old_peer)
 	peer_to_username[peer_id] = username
 	username_to_peer[username] = peer_id
 	Net.hello_ack.rpc_id(peer_id, username)
 	print("[Lobby] hello peer=%d username=%s" % [peer_id, username])
 
+	# In game-task mode, hello implies "I'm here for the one game in this
+	# task" — register and resync immediately, kick off the turn timer if
+	# this is the first arrival.
+	if not expected_tokens.is_empty():
+		for g_id in games:
+			var sg: ServerGame = games[g_id]
+			if sg.get_player(username) == null:
+				continue
+			var p: GamePlayer = sg.get_player(username)
+			p.peer_id = peer_id
+			sg.register_peer(peer_id)
+			sg.emit_initial_state_to(peer_id)
+			if not _kicked_games.get(g_id, false):
+				_kicked_games[g_id] = true
+				sg.kick_off_if_idle()
+			break
+
 
 func handle_list_games(peer_id: int) -> void:
+	# In game-task mode the lobby UI shouldn't be querying us, but answer
+	# defensively with an empty list.
+	if not expected_tokens.is_empty():
+		Net.games_list.rpc_id(peer_id, [])
+		return
 	var listings: Array = []
 	for g_id in games:
 		var sg: ServerGame = games[g_id]
@@ -63,6 +123,9 @@ func handle_create_game(peer_id: int, name: String, map_key: String) -> void:
 	var g := GameFactory.new_game(game_id, name, creator, map_key)
 	sg.setup(g, [])
 	games[game_id] = sg
+	# Per-player token table for this game (used at start_game in lobby mode
+	# to build the sidecar payload; ignored in dev mode).
+	game_player_tokens[game_id] = {}
 	# Auto-join creator.
 	_add_player_to_game(sg, creator, peer_id)
 	Net.game_created.rpc_id(peer_id, game_id)
@@ -104,12 +167,6 @@ func handle_start_game(peer_id: int, game_id: String, map_key: String) -> void:
 	if sg.players.size() < Const.MIN_PLAYERS:
 		_err(peer_id, "not_enough_players", "Need at least %d" % Const.MIN_PLAYERS)
 		return
-	var map_to_use: GameMap = maps.get(map_key, null)
-	if map_to_use == null:
-		map_to_use = maps.get(sg.game.map_key, null)
-	if map_to_use == null:
-		_err(peer_id, "no_such_map", "Map not loaded on server")
-		return
 	# Need at least one non-bot for the Robber pick.
 	var has_human := false
 	for p in sg.players:
@@ -118,6 +175,18 @@ func handle_start_game(peer_id: int, game_id: String, map_key: String) -> void:
 			break
 	if not has_human:
 		_err(peer_id, "no_humans", "Game needs at least one non-bot player")
+		return
+
+	if Const.server_mode() == Const.MODE_LOBBY:
+		_start_game_via_sidecar(sg, map_key if map_key != "" else sg.game.map_key)
+		return
+
+	# Dev mode: in-process start as before.
+	var map_to_use: GameMap = maps.get(map_key, null)
+	if map_to_use == null:
+		map_to_use = maps.get(sg.game.map_key, null)
+	if map_to_use == null:
+		_err(peer_id, "no_such_map", "Map not loaded on server")
 		return
 	GameFactory.start_game(sg.game, sg.players, map_to_use)
 	sg._broadcast_state()
@@ -184,9 +253,13 @@ func handle_leave_game(peer_id: int, game_id: String) -> void:
 	if sg.get_player(username) != null:
 		sg.remove_player(username)
 	sg.unregister_peer(peer_id)
+	# In lobby mode also drop the per-player token so it can't be reused.
+	if game_player_tokens.has(game_id):
+		(game_player_tokens[game_id] as Dictionary).erase(username)
 	# If creator leaves an empty waiting-room game, nuke it.
 	if sg.players.is_empty() and sg.game.status == Const.STATUS_WAITING_ROOM:
 		games.erase(game_id)
+		game_player_tokens.erase(game_id)
 		sg.queue_free()
 
 
@@ -205,6 +278,10 @@ func handle_update_player_connection(peer_id: int, game_id: String) -> void:
 
 
 func handle_request_replay(peer_id: int, game_id: String) -> void:
+	if Const.server_mode() == Const.MODE_LOBBY:
+		# Lobby doesn't hold finished games — fetch from S3 via sidecar.
+		_fetch_replay_via_sidecar(peer_id, game_id)
+		return
 	if not games.has(game_id):
 		_err(peer_id, "no_such_game", "Game not found")
 		return
@@ -259,8 +336,89 @@ func _add_player_to_game(sg: ServerGame, username: String, peer_id: int) -> void
 	p.peer_id = peer_id
 	p.joined_at = int(Time.get_unix_time_from_system() * 1000.0)
 	sg.add_player(p)
+	# Mint a per-player auth token so the lobby can hand it to the eventual
+	# game task. Dev mode never uses it but storing it is cheap.
+	if game_player_tokens.has(sg.game.id):
+		(game_player_tokens[sg.game.id] as Dictionary)[username] = _new_token()
 	# Send the joiner the full current state so their UI lights up.
 	sg.emit_initial_state_to(peer_id)
+
+
+func _start_game_via_sidecar(sg: ServerGame, map_key: String) -> void:
+	var game_id: String = sg.game.id
+	# Build expected_peers list (humans only; bots are listed separately so
+	# the game task knows to construct them locally without a token).
+	var token_table: Dictionary = game_player_tokens.get(game_id, {})
+	var expected_peers: Array = []
+	var bot_names: Array = []
+	for p in sg.players:
+		if p.is_bot:
+			bot_names.append(p.player_name)
+			continue
+		expected_peers.append({
+			"username": p.player_name,
+			"stable_id": p.player_name, # cops doesn't have a separate stable ID; use the username
+			"token": token_table.get(p.player_name, _new_token()),
+		})
+	# Persist any newly minted tokens.
+	for entry in expected_peers:
+		token_table[entry["username"]] = entry["token"]
+
+	var payload := {
+		"game_id": game_id,
+		"game_name": sg.game.name,
+		"map_key": map_key,
+		"creator": sg.game.creator,
+		"expected_peers": expected_peers,
+		"bot_names": bot_names,
+	}
+
+	var notify_peers: Array = sg.connected_peers.duplicate()
+	print("[Lobby] provisioning game_id=%s humans=%d bots=%d" % [game_id, expected_peers.size(), bot_names.size()])
+	var result: Dictionary = await SidecarClient.post_json(self, "/provision-game", payload, 180.0)
+	if not result.get("ok", false) or typeof(result.get("body")) != TYPE_DICTIONARY:
+		var err_str: String = str(result.get("error", "unknown"))
+		push_warning("[Lobby] provision failed for %s: %s" % [game_id, err_str])
+		for peer_id in notify_peers:
+			Net.error_msg.rpc_id(peer_id, "provision_failed", err_str)
+		# Leave the game in waiting-room so the creator can retry.
+		return
+
+	var body: Dictionary = result["body"]
+	var host: String = str(body.get("host", ""))
+	var port: int = int(body.get("port", 0))
+	if host == "" or port == 0:
+		for peer_id in notify_peers:
+			Net.error_msg.rpc_id(peer_id, "provision_failed", "sidecar returned no host/port")
+		return
+
+	# Hand each connected peer off to the new game task with their token.
+	for peer_id in notify_peers:
+		var username: String = peer_to_username.get(peer_id, "")
+		if username == "":
+			continue
+		var token: String = token_table.get(username, "")
+		Net.game_assigned.rpc_id(peer_id, host, port, token, game_id)
+
+	# The game task is now authoritative for this game; drop our placeholder.
+	games.erase(game_id)
+	game_player_tokens.erase(game_id)
+	sg.queue_free()
+	print("[Lobby] handed off game %s to %s:%d" % [game_id, host, port])
+
+
+func _fetch_replay_via_sidecar(peer_id: int, game_id: String) -> void:
+	var result: Dictionary = await SidecarClient.post_json(self, "/fetch-replay", {"game_id": game_id}, 30.0)
+	if not result.get("ok", false) or typeof(result.get("body")) != TYPE_DICTIONARY:
+		_err(peer_id, "no_such_game", "Replay not found")
+		return
+	var body: Dictionary = result["body"]
+	var game_dict: Variant = body.get("game", null)
+	var moves: Variant = body.get("moves", [])
+	if typeof(game_dict) != TYPE_DICTIONARY or typeof(moves) != TYPE_ARRAY:
+		_err(peer_id, "bad_replay", "Replay payload malformed")
+		return
+	Net.replay_data.rpc_id(peer_id, game_id, game_dict, moves)
 
 
 func _err(peer_id: int, code: String, message: String) -> void:
@@ -271,6 +429,14 @@ func _generate_game_id() -> String:
 	const HEX = "0123456789abcdef"
 	var s := ""
 	for i in 8:
+		s += HEX[randi() % 16]
+	return s
+
+
+func _new_token() -> String:
+	const HEX = "0123456789abcdef"
+	var s := ""
+	for i in 24:
 		s += HEX[randi() % 16]
 	return s
 

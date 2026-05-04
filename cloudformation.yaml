@@ -1,0 +1,579 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Cops & Robbers Godot dedicated server on ECS EC2 behind a UDP NLB. Lobby task runs continuously; per-game tasks are launched on demand by the lobby sidecar.
+
+# Network IDs are baked in (shared us-east-1 account VPC). If the underlying
+# VPC ever changes, edit the literals below — the values appear in security
+# groups, the NLB, the ASG, the lobby service, and the sidecar's RunTask
+# subnet/SG env vars.
+#
+#   VPC: vpc-0bada51e7f9ff3bda
+#   Public  subnets (NLB):              subnet-02b85d52a79a59486,
+#                                       subnet-09c577fbd411bb282,
+#                                       subnet-0ab0a9036d0ea1d9d
+#   Private subnets (ECS ASG + tasks):  subnet-0a7add66e142796dd,
+#                                       subnet-0a5a8dc15fe3254bd,
+#                                       subnet-030c0bcd81984494f
+
+Parameters:
+  ImageTag:
+    Type: String
+    Description: Docker image tag (e.g. git tag v1.2.3, or "latest") applied to both the car and car-sidecar ECR images.
+  LobbyDesiredCount:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    MaxValue: 1
+    Description: One lobby task (authoritative game registry).
+  AsgMinSize:
+    Type: Number
+    Default: 1
+    Description: Minimum EC2 instances in the ECS cluster ASG.
+  AsgMaxSize:
+    Type: Number
+    Default: 4
+    Description: Maximum EC2 instances in the ECS cluster ASG.
+  LobbyCpu:
+    Type: Number
+    Default: 256
+    Description: Lobby server container CPU units (lobby is light — registry + RunTask orchestration only).
+  LobbyMemory:
+    Type: Number
+    Default: 256
+    Description: Lobby server container hard memory limit (MiB).
+  SidecarCpu:
+    Type: Number
+    Default: 128
+    Description: Sidecar container CPU units.
+  SidecarMemory:
+    Type: Number
+    Default: 128
+    Description: Sidecar container memory limit (MiB).
+  GamePort:
+    Type: Number
+    Default: 24565
+    Description: UDP port (matches the local-dev default so client builds don't need a different config).
+  HealthPort:
+    Type: Number
+    Default: 4434
+  ListenerPortMin:
+    Type: Number
+    Default: 40000
+  ListenerPortMax:
+    Type: Number
+    Default: 40099
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+  ReplayRetentionDays:
+    Type: Number
+    Default: 30
+    Description: Days after which finished-game replays in S3 expire.
+
+Resources:
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/ecs/${AWS::StackName}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  ReplayBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${AWS::StackName}-replays-${AWS::AccountId}-${AWS::Region}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireReplays
+            Status: Enabled
+            ExpirationInDays: !Ref ReplayRetentionDays
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub "${AWS::StackName}-cluster"
+      ClusterSettings:
+        - Name: containerInsights
+          Value: enhanced
+
+  # --------------------------------------------------------------------------
+  # IAM
+  # --------------------------------------------------------------------------
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ec2.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref InstanceRole
+
+  LobbyTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: lobby-orchestration
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ecs:RunTask
+                  - ecs:StopTask
+                  - ecs:DescribeTasks
+                  - ecs:ListTasks
+                  - ecs:TagResource
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - elasticloadbalancing:CreateTargetGroup
+                  - elasticloadbalancing:CreateListener
+                  - elasticloadbalancing:DeleteListener
+                  - elasticloadbalancing:DeleteTargetGroup
+                  - elasticloadbalancing:DescribeListeners
+                  - elasticloadbalancing:DescribeTargetGroups
+                  - elasticloadbalancing:DescribeTargetHealth
+                  - elasticloadbalancing:DescribeTags
+                  - elasticloadbalancing:RegisterTargets
+                  - elasticloadbalancing:DeregisterTargets
+                  - elasticloadbalancing:AddTags
+                  - elasticloadbalancing:ModifyTargetGroupAttributes
+                Resource: "*"
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !GetAtt GameTaskRole.Arn
+                  - !GetAtt ExecutionRole.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:aws:s3:::${ReplayBucket}/*"
+
+  GameTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: game-self-teardown
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - elasticloadbalancing:DeleteListener
+                  - elasticloadbalancing:DeleteTargetGroup
+                  - elasticloadbalancing:DeregisterTargets
+                  - elasticloadbalancing:DescribeListeners
+                  - elasticloadbalancing:DescribeTargetGroups
+                  - elasticloadbalancing:DescribeTargetHealth
+                Resource: "*"
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "arn:aws:s3:::${ReplayBucket}/*"
+
+  # --------------------------------------------------------------------------
+  # Networking / NLB
+  # --------------------------------------------------------------------------
+
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: ECS cluster instance SG (egress only; tasks use ENIs)
+      VpcId: vpc-0bada51e7f9ff3bda
+      SecurityGroupIngress: []
+
+  LobbyTaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Lobby task ENI SG
+      VpcId: vpc-0bada51e7f9ff3bda
+      SecurityGroupIngress:
+        - IpProtocol: udp
+          FromPort: !Ref GamePort
+          ToPort: !Ref GamePort
+          CidrIp: 0.0.0.0/0
+          Description: Lobby ENet UDP (NLB preserves client IP)
+        - IpProtocol: tcp
+          FromPort: !Ref HealthPort
+          ToPort: !Ref HealthPort
+          CidrIp: 0.0.0.0/0
+          Description: NLB health check
+
+  GameTaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Per-game task ENI SG
+      VpcId: vpc-0bada51e7f9ff3bda
+      SecurityGroupIngress:
+        - IpProtocol: udp
+          FromPort: !Ref GamePort
+          ToPort: !Ref GamePort
+          CidrIp: 0.0.0.0/0
+          Description: Game ENet UDP
+        - IpProtocol: tcp
+          FromPort: !Ref HealthPort
+          ToPort: !Ref HealthPort
+          CidrIp: 0.0.0.0/0
+          Description: NLB health check
+
+  NLB:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub "${AWS::StackName}-nlb"
+      Type: network
+      Scheme: internet-facing
+      IpAddressType: ipv4
+      Subnets:
+        - subnet-02b85d52a79a59486
+        - subnet-09c577fbd411bb282
+        - subnet-0ab0a9036d0ea1d9d
+      LoadBalancerAttributes:
+        # Without this, an NLB node only forwards to targets in its own AZ.
+        # Game tasks can land in any private subnet, and the client's DNS
+        # resolver may pick an NLB IP in an AZ with no target, silently
+        # dropping UDP. Cross-zone = correctness here, not perf.
+        - Key: load_balancing.cross_zone.enabled
+          Value: "true"
+
+  LobbyTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub "${AWS::StackName}-lobby-tg"
+      VpcId: vpc-0bada51e7f9ff3bda
+      TargetType: ip
+      Protocol: UDP
+      Port: !Ref GamePort
+      HealthCheckProtocol: TCP
+      HealthCheckPort: !Sub "${HealthPort}"
+      HealthCheckIntervalSeconds: 10
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - Key: deregistration_delay.timeout_seconds
+          Value: "15"
+
+  LobbyListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref NLB
+      Port: !Ref GamePort
+      Protocol: UDP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref LobbyTargetGroup
+
+  # --------------------------------------------------------------------------
+  # Cluster capacity (ASG + Capacity Provider)
+  # --------------------------------------------------------------------------
+
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        ImageId: '{{resolve:ssm:/aws/service/ecs/optimized-ami/amazon-linux-2023/arm64/recommended/image_id}}'
+        InstanceType: t4g.small
+        IamInstanceProfile:
+          Arn: !GetAtt InstanceProfile.Arn
+        SecurityGroupIds:
+          - !Ref InstanceSecurityGroup
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            echo ECS_CLUSTER=${Cluster} >> /etc/ecs/ecs.config
+            echo ECS_ENABLE_TASK_ENI=true >> /etc/ecs/ecs.config
+            echo ECS_AWSVPC_BLOCK_IMDS=false >> /etc/ecs/ecs.config
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - Key: Name
+                Value: !Sub "${AWS::StackName}-ecs-instance"
+
+  AutoScalingGroup:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      VPCZoneIdentifier:
+        - subnet-0a7add66e142796dd
+        - subnet-0a5a8dc15fe3254bd
+        - subnet-030c0bcd81984494f
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      MinSize: !Ref AsgMinSize
+      MaxSize: !Ref AsgMaxSize
+      DesiredCapacity: !Ref AsgMinSize
+      NewInstancesProtectedFromScaleIn: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-ecs-instance"
+          PropagateAtLaunch: true
+
+  CapacityProvider:
+    Type: AWS::ECS::CapacityProvider
+    Properties:
+      Name: !Sub "${AWS::StackName}-cp"
+      AutoScalingGroupProvider:
+        AutoScalingGroupArn: !Ref AutoScalingGroup
+        ManagedScaling:
+          Status: ENABLED
+          TargetCapacity: 80
+          MinimumScalingStepSize: 1
+          MaximumScalingStepSize: 2
+        ManagedTerminationProtection: ENABLED
+
+  ClusterCapacityProviderAssociations:
+    Type: AWS::ECS::ClusterCapacityProviderAssociations
+    Properties:
+      Cluster: !Ref Cluster
+      CapacityProviders:
+        - !Ref CapacityProvider
+      DefaultCapacityProviderStrategy:
+        - CapacityProvider: !Ref CapacityProvider
+          Weight: 1
+          Base: 1
+
+  # --------------------------------------------------------------------------
+  # Task Definitions
+  # --------------------------------------------------------------------------
+
+  LobbyTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "${AWS::StackName}-lobby-task"
+      NetworkMode: awsvpc
+      RequiresCompatibilities: [EC2]
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt LobbyTaskRole.Arn
+      ContainerDefinitions:
+        - Name: server
+          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/car:${ImageTag}"
+          Essential: true
+          Cpu: !Ref LobbyCpu
+          Memory: !Ref LobbyMemory
+          PortMappings:
+            - ContainerPort: !Ref GamePort
+              Protocol: udp
+            - ContainerPort: !Ref HealthPort
+              Protocol: tcp
+          Environment:
+            - Name: COPS_MODE
+              Value: "lobby"
+            - Name: COPS_PORT
+              Value: !Ref GamePort
+            - Name: COPS_HEALTH_PORT
+              Value: !Ref HealthPort
+            - Name: COPS_SIDECAR_URL
+              Value: "http://127.0.0.1:8080"
+            - Name: COPS_REPLAY_BUCKET
+              Value: !Ref ReplayBucket
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: lobby-server
+        - Name: sidecar
+          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/car-sidecar:${ImageTag}"
+          Essential: true
+          Cpu: !Ref SidecarCpu
+          Memory: !Ref SidecarMemory
+          Environment:
+            - Name: COPS_MODE
+              Value: "lobby"
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: COPS_STACK
+              Value: !Ref AWS::StackName
+            - Name: COPS_CLUSTER
+              Value: !Ref Cluster
+            - Name: COPS_NLB_ARN
+              Value: !Ref NLB
+            - Name: COPS_NLB_DNS
+              Value: !GetAtt NLB.DNSName
+            - Name: COPS_VPC_ID
+              Value: vpc-0bada51e7f9ff3bda
+            - Name: COPS_GAME_TASK_DEF
+              Value: !Ref GameTaskDefinition
+            - Name: COPS_CAPACITY_PROVIDER
+              Value: !Ref CapacityProvider
+            - Name: COPS_GAME_SUBNETS
+              Value: !Join
+                - ","
+                - - subnet-0a7add66e142796dd
+                  - subnet-0a5a8dc15fe3254bd
+                  - subnet-030c0bcd81984494f
+            - Name: COPS_GAME_SECURITY_GROUP
+              Value: !Ref GameTaskSecurityGroup
+            - Name: COPS_GAME_PORT
+              Value: !Ref GamePort
+            - Name: COPS_HEALTH_PORT
+              Value: !Ref HealthPort
+            - Name: COPS_LISTENER_PORT_MIN
+              Value: !Ref ListenerPortMin
+            - Name: COPS_LISTENER_PORT_MAX
+              Value: !Ref ListenerPortMax
+            - Name: COPS_REPLAY_BUCKET
+              Value: !Ref ReplayBucket
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: lobby-sidecar
+
+  GameTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub "${AWS::StackName}-game-task"
+      NetworkMode: awsvpc
+      RequiresCompatibilities: [EC2]
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt GameTaskRole.Arn
+      ContainerDefinitions:
+        - Name: server
+          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/car:${ImageTag}"
+          Essential: true
+          Cpu: 256
+          Memory: 256
+          PortMappings:
+            - ContainerPort: !Ref GamePort
+              Protocol: udp
+            - ContainerPort: !Ref HealthPort
+              Protocol: tcp
+          Environment:
+            - Name: COPS_MODE
+              Value: "game"
+            - Name: COPS_PORT
+              Value: !Ref GamePort
+            - Name: COPS_HEALTH_PORT
+              Value: !Ref HealthPort
+            - Name: COPS_SIDECAR_URL
+              Value: "http://127.0.0.1:8080"
+            - Name: COPS_REPLAY_BUCKET
+              Value: !Ref ReplayBucket
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: game-server
+        - Name: sidecar
+          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/car-sidecar:${ImageTag}"
+          Essential: true
+          Cpu: !Ref SidecarCpu
+          Memory: !Ref SidecarMemory
+          Environment:
+            - Name: COPS_MODE
+              Value: "game"
+            - Name: AWS_REGION
+              Value: !Ref AWS::Region
+            - Name: COPS_STACK
+              Value: !Ref AWS::StackName
+            - Name: COPS_REPLAY_BUCKET
+              Value: !Ref ReplayBucket
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: game-sidecar
+
+  # --------------------------------------------------------------------------
+  # Lobby service (game tasks are started ad-hoc via RunTask)
+  # --------------------------------------------------------------------------
+
+  LobbyService:
+    Type: AWS::ECS::Service
+    DependsOn:
+      - LobbyListener
+      - ClusterCapacityProviderAssociations
+    Properties:
+      ServiceName: !Sub "${AWS::StackName}-lobby-svc"
+      Cluster: !Ref Cluster
+      DesiredCount: !Ref LobbyDesiredCount
+      TaskDefinition: !Ref LobbyTaskDefinition
+      CapacityProviderStrategy:
+        - CapacityProvider: !Ref CapacityProvider
+          Weight: 1
+          Base: 1
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 0
+        MaximumPercent: 100
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          Subnets:
+            - subnet-0a7add66e142796dd
+            - subnet-0a5a8dc15fe3254bd
+            - subnet-030c0bcd81984494f
+          SecurityGroups:
+            - !Ref LobbyTaskSecurityGroup
+          AssignPublicIp: DISABLED
+      LoadBalancers:
+        - ContainerName: server
+          ContainerPort: !Ref GamePort
+          TargetGroupArn: !Ref LobbyTargetGroup
+
+Outputs:
+  ImageTag:
+    Description: Docker image tag currently deployed to the ECS task definitions.
+    Value: !Ref ImageTag
+  ServerHost:
+    Description: NLB DNS name — clients connect here for the lobby.
+    Value: !GetAtt NLB.DNSName
+  ServerPort:
+    Description: UDP port clients connect to for the lobby.
+    Value: !Ref GamePort
+  ClusterName:
+    Value: !Ref Cluster
+  LobbyServiceName:
+    Value: !GetAtt LobbyService.Name
+  GameTaskDefinitionArn:
+    Value: !Ref GameTaskDefinition
+  LogGroupName:
+    Value: !Ref LogGroup
+  NlbArn:
+    Value: !Ref NLB
+  GameTaskSecurityGroupId:
+    Value: !Ref GameTaskSecurityGroup
+  ReplayBucketName:
+    Value: !Ref ReplayBucket

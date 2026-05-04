@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://bsrvmainv1gamemn"]
+
+[ext_resource type="Script" path="res://scripts/net/game_main.gd" id="1_gm"]
+
+[node name="GameMain" type="Node"]
+script = ExtResource("1_gm")

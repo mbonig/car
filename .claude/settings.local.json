@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(godot --headless --check-only --quit)",
+      "Bash(timeout 8 godot --headless --quit-after 30)",
+      "Bash(timeout 8 godot --headless)",
+      "Bash(timeout 8 godot-4 --headless)",
+      "Bash(timeout 6 godot-4 --headless)"
+    ]
+  }
+}
