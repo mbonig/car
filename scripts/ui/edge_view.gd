@@ -35,26 +35,6 @@ func _draw() -> void:
 
 
 func _draw_bezier(c: Color, w: float) -> void:
-	var pts := PackedVector2Array()
-	pts.append(_from.position)
-	for cp in _edge.control_points:
-		pts.append(cp)
-	pts.append(_to.position)
-	# Sample the curve as a polyline.
-	var samples: int = 32
-	var poly := PackedVector2Array()
-	for i in samples + 1:
-		var t: float = float(i) / float(samples)
-		poly.append(_de_casteljau(pts, t))
+	var poly: PackedVector2Array = GraphUtils.sample_edge_curve(_edge, _from, _to, 32)
 	for i in poly.size() - 1:
 		draw_line(poly[i], poly[i + 1], c, max(w, 1.5))
-
-
-static func _de_casteljau(pts: PackedVector2Array, t: float) -> Vector2:
-	var working := pts.duplicate()
-	while working.size() > 1:
-		var next := PackedVector2Array()
-		for i in working.size() - 1:
-			next.append(working[i].lerp(working[i + 1], t))
-		working = next
-	return working[0]

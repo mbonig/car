@@ -8,11 +8,18 @@ class_name PlayerPiece extends Node2D
 ## Co-located pieces shrink and offset so they fit together inside the node.
 const MAX_RADIUS: float = 40.0
 const NODE_RADIUS: float = 48.0  # mirror of NodeView.RADIUS for layout math
+const ANIM_DURATION: float = 0.45
 
 @export var color: Color = Color.WHITE
 var _label: String = ""
 var _show: bool = true
 var _radius: float = MAX_RADIUS
+
+# Used by callers (GameBoard, ReplayPlayer) to detect when this piece's logical
+# location changed since the last render so they know to animate vs. snap.
+var anim_location: String = ""
+var anim_offset: Vector2 = Vector2.ZERO
+var _tween: Tween = null
 
 
 func setup(p_label: String, p_color: Color) -> void:
@@ -52,6 +59,62 @@ static func offset_for(index: int, count: int) -> Vector2:
 	var angle: float = TAU * float(index) / float(count) - PI / 2.0
 	var r: float = float(layout_for(count).offset_r)
 	return Vector2(cos(angle), sin(angle)) * r
+
+
+## Instantly place the piece. Cancels any running animation.
+func snap_to(pos: Vector2, target_radius: float) -> void:
+	_kill_tween()
+	position = pos
+	set_radius(target_radius)
+
+
+## Animate the piece from (from_node_pos + from_offset) to (to_node_pos + to_offset),
+## following `curve_pts` (a polyline from→to) if non-empty, else lerping the
+## endpoints linearly. Radius animates in parallel.
+func animate_to(
+	from_node_pos: Vector2, to_node_pos: Vector2,
+	from_offset: Vector2, to_offset: Vector2,
+	target_radius: float,
+	curve_pts: PackedVector2Array,
+) -> void:
+	_kill_tween()
+	var start_radius: float = _radius
+	var poly: PackedVector2Array = curve_pts
+	var step := func(t: float) -> void:
+		var center: Vector2
+		if poly.size() >= 2:
+			center = _polyline_at(poly, t)
+		else:
+			center = from_node_pos.lerp(to_node_pos, t)
+		var off: Vector2 = from_offset.lerp(to_offset, t)
+		position = center + off
+		set_radius(lerp(start_radius, target_radius, t))
+	_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_tween.tween_method(step, 0.0, 1.0, ANIM_DURATION)
+
+
+func _kill_tween() -> void:
+	if _tween != null and _tween.is_valid():
+		_tween.kill()
+	_tween = null
+
+
+# Sample a polyline at parameter t in [0,1] by uniform-segment indexing. Cheap
+# and good enough — animation samples 32-ish curve points which already smooth
+# out the bezier; perceptual non-uniformity along bezier arc length isn't worth
+# the cost of a baked Curve2D.
+static func _polyline_at(pts: PackedVector2Array, t: float) -> Vector2:
+	var n: int = pts.size()
+	if n == 0:
+		return Vector2.ZERO
+	if n == 1 or t <= 0.0:
+		return pts[0]
+	if t >= 1.0:
+		return pts[n - 1]
+	var scaled: float = t * float(n - 1)
+	var i: int = int(scaled)
+	var frac: float = scaled - float(i)
+	return pts[i].lerp(pts[i + 1], frac)
 
 
 func _draw() -> void:

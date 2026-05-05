@@ -294,23 +294,46 @@ func _redraw_pieces(player_dicts: Array, g: GameRecord) -> void:
 		var loc: String = pd["location"]
 		seen[name] = true
 		if loc == "":
-			# Hidden or unplaced; remove any visible piece.
+			# Hidden or unplaced; remove any visible piece (no animation —
+			# this is a redaction, not a move).
 			if _pieces.has(name):
 				_pieces[name].queue_free()
 				_pieces.erase(name)
 			continue
+		var is_new := false
 		var piece: PlayerPiece = _pieces.get(name)
 		if piece == null:
 			piece = PlayerPieceScene.instantiate()
 			piece.setup(name.substr(0, 1).to_upper(), _color_for(name, g))
 			_map_view.get_pieces_root().add_child(piece)
 			_pieces[name] = piece
+			is_new = true
 		var node: MapNode = g.find_node(loc)
-		if node != null:
-			var group: Array = by_loc[loc]
-			var layout: Dictionary = PlayerPiece.layout_for(group.size())
-			piece.set_radius(float(layout.radius))
-			piece.position = node.position + PlayerPiece.offset_for(group.find(name), group.size())
+		if node == null:
+			continue
+		var group: Array = by_loc[loc]
+		var layout: Dictionary = PlayerPiece.layout_for(group.size())
+		var target_radius: float = float(layout.radius)
+		var target_offset: Vector2 = PlayerPiece.offset_for(group.find(name), group.size())
+		var target_pos: Vector2 = node.position + target_offset
+		var prev_loc: String = piece.anim_location
+		var prev_offset: Vector2 = piece.anim_offset
+		if is_new or prev_loc == "":
+			piece.snap_to(target_pos, target_radius)
+		elif prev_loc == loc:
+			# Same node, but the offset/radius may have changed because the
+			# group resized. Animate in place (no edge to follow).
+			piece.animate_to(node.position, node.position, prev_offset, target_offset, target_radius, PackedVector2Array())
+		else:
+			var prev_node: MapNode = g.find_node(prev_loc)
+			var edge: MapEdge = GraphUtils.find_edge_between(g.edges, prev_loc, loc)
+			var curve: PackedVector2Array = PackedVector2Array()
+			if edge != null and prev_node != null:
+				curve = GraphUtils.sample_edge_curve(edge, prev_node, node)
+			var from_pos: Vector2 = prev_node.position if prev_node != null else target_pos
+			piece.animate_to(from_pos, node.position, prev_offset, target_offset, target_radius, curve)
+		piece.anim_location = loc
+		piece.anim_offset = target_offset
 	# Drop pieces for any player no longer present.
 	for k in _pieces.keys():
 		if not seen.has(k):
@@ -350,17 +373,26 @@ func _on_node_clicked(node_id: String) -> void:
 
 
 func _on_move_resolved(username: String, _prev: String, _target: String, _is_robber: bool) -> void:
-	# In hot-seat, if there's a next turn that belongs to a different player,
-	# show the "pass device" interlude. Otherwise just rerender.
+	# Always render first so the moving player sees their own piece animate
+	# from origin to destination. _viewer is still the moving player at this
+	# point (turns advance in LocalGame, but the on-screen viewer doesn't
+	# switch until the pass-device overlay is acknowledged).
+	_render_for_viewer()
 	if _local_game.game.status == Const.STATUS_FINISHED:
-		_render_for_viewer()
 		return
 	var next_player: String = _local_game.game.current_turn
 	if next_player == _viewer:
-		_render_for_viewer()
 		return
-	# Show pass-device overlay; clear pieces from screen so the next player
-	# doesn't see the previous viewer's secrets in transition.
+	# Wait for the move animation to play out, then show pass-device overlay;
+	# clear pieces from screen so the next player doesn't see the previous
+	# viewer's secrets in transition.
+	await get_tree().create_timer(PlayerPiece.ANIM_DURATION).timeout
+	if not is_inside_tree() or _local_game == null:
+		return
+	# Re-check that the next-player handoff is still pending — if the user
+	# already advanced the game some other way, don't stomp the new state.
+	if _local_game.game.current_turn == _viewer:
+		return
 	_clear_pieces()
 	_pass_label.text = "Pass device to %s" % next_player
 	_pass_overlay.visible = true
