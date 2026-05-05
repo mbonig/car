@@ -2,21 +2,33 @@ class_name GameMain extends Node
 
 ## Cloud per-game-task entry point. Held by `scenes/boot/game_main.tscn`.
 ##
-## Boots a single ServerGame from environment variables that the lobby's
-## sidecar set as RunTask container overrides:
-##   COPS_GAME_ID, COPS_GAME_NAME, COPS_MAP_KEY, COPS_CREATOR
-##   COPS_EXPECTED_PLAYERS = [{username, stable_id, token}, ...]
-##   COPS_BOTS             = [bot_name, ...]
-##   COPS_LISTENER_ARN, COPS_TG_ARN  (passed back to /teardown)
+## The task starts in a "warm" state: ENet listening, NLB health probe
+## answered, but no ServerGame yet. It polls the local sidecar's
+## /assignment endpoint until the lobby pushes the game's Assignment via
+## the sidecar's cross-task /assign control port. Once received, the
+## ServerGame is constructed and the match begins.
+##
+## Local docker dev keeps working: if env vars (COPS_GAME_ID etc.) are set
+## at boot, we bootstrap from those immediately without polling.
+##
+## Assignment dict shape (matches sidecar's Rust `Assignment` struct):
+##   {game_id, game_name, map_key, creator,
+##    expected_peers: [{username, stable_id, token}, ...],
+##    bot_names: [str, ...],
+##    listener_arn, tg_arn}
 ##
 ## On finish, waits a short replay window so still-connected clients can
 ## fetch state, uploads the replay to S3 via the sidecar, and self-terminates.
 
 const REPLAY_WINDOW_SECONDS := 60.0
+const ASSIGNMENT_POLL_SECONDS := 1.0
 
 var _health_tcp: TCPServer = null
 var _server_game: ServerGame = null
 var _shutting_down: bool = false
+# Persisted on the assignment so /teardown can find them at game-end.
+var _listener_arn: String = ""
+var _tg_arn: String = ""
 
 
 func _ready() -> void:
@@ -41,11 +53,32 @@ func _ready() -> void:
 	else:
 		push_warning("[Game] Health TCP bind failed on %d: %d" % [hp, herr])
 
-	if not _bootstrap_game():
-		get_tree().quit(1)
+	# Local dev path: env vars set by docker-run still work without going
+	# through the lobby/control-plane handoff.
+	if Const.game_id_env() != "":
+		print("[Game] Bootstrapping from env vars (local dev)")
+		if not _bootstrap_game(_assignment_from_env()):
+			get_tree().quit(1)
+			return
+		_server_game.finished.connect(_on_game_finished)
 		return
 
-	_server_game.finished.connect(_on_game_finished)
+	# Cloud path: wait for the lobby to push the Assignment.
+	_await_assignment()
+
+
+func _await_assignment() -> void:
+	print("[Game] Waiting for assignment push from lobby...")
+	while not _shutting_down:
+		var r: Dictionary = await SidecarClient.get_json(self, "/assignment", 5.0)
+		if r.get("ok", false) and typeof(r.get("body")) == TYPE_DICTIONARY:
+			var assignment: Dictionary = r["body"]
+			if not _bootstrap_game(assignment):
+				get_tree().quit(1)
+				return
+			_server_game.finished.connect(_on_game_finished)
+			return
+		await get_tree().create_timer(ASSIGNMENT_POLL_SECONDS).timeout
 
 
 func _process(_dt: float) -> void:
@@ -67,19 +100,20 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	ServerLobby.on_peer_disconnected(peer_id)
 
 
-# Build the ServerGame from env vars and start it. Returns false on any
-# missing/malformed input — the caller should quit the process.
-func _bootstrap_game() -> bool:
-	var game_id := Const.game_id_env()
-	var game_name := Const.game_name_env()
-	var map_key := Const.map_key_env()
-	var creator := Const.creator_env()
-	var expected_json := Const.expected_players_env()
-	var bots_json := Const.bots_env()
+# Build the ServerGame from an assignment dict and start it. Returns false on
+# any missing/malformed input — the caller should quit the process.
+func _bootstrap_game(a: Dictionary) -> bool:
+	var game_id: String = str(a.get("game_id", ""))
+	var game_name: String = str(a.get("game_name", ""))
+	var map_key: String = str(a.get("map_key", ""))
+	var creator: String = str(a.get("creator", ""))
 
 	if game_id == "" or map_key == "" or creator == "":
-		push_error("[Game] Missing required env (COPS_GAME_ID=%s, COPS_MAP_KEY=%s, COPS_CREATOR=%s)" % [game_id, map_key, creator])
+		push_error("[Game] Assignment missing required fields (game_id=%s, map_key=%s, creator=%s)" % [game_id, map_key, creator])
 		return false
+
+	_listener_arn = str(a.get("listener_arn", ""))
+	_tg_arn = str(a.get("tg_arn", ""))
 
 	var sg := ServerGame.new()
 	sg.name = "game_" + game_id
@@ -88,7 +122,7 @@ func _bootstrap_game() -> bool:
 	sg.setup(g, [])
 
 	var expected_tokens: Dictionary = {}
-	var expected: Variant = JSON.parse_string(expected_json) if expected_json != "" else []
+	var expected: Variant = a.get("expected_peers", [])
 	if typeof(expected) == TYPE_ARRAY:
 		for entry in expected:
 			if typeof(entry) != TYPE_DICTIONARY:
@@ -106,7 +140,7 @@ func _bootstrap_game() -> bool:
 			p.joined_at = int(Time.get_unix_time_from_system() * 1000.0)
 			sg.players.append(p)
 
-	var bots: Variant = JSON.parse_string(bots_json) if bots_json != "" else []
+	var bots: Variant = a.get("bot_names", [])
 	if typeof(bots) == TYPE_ARRAY:
 		for bot_name in bots:
 			var bp := GamePlayer.new()
@@ -136,6 +170,24 @@ func _bootstrap_game() -> bool:
 	_server_game = sg
 	print("[Game] Game %s ready; %d players, %d expected humans" % [game_id, sg.players.size(), expected_tokens.size()])
 	return true
+
+
+# Build an assignment dict from container env vars, for local docker dev.
+func _assignment_from_env() -> Dictionary:
+	var expected_json := Const.expected_players_env()
+	var bots_json := Const.bots_env()
+	var expected: Variant = JSON.parse_string(expected_json) if expected_json != "" else []
+	var bots: Variant = JSON.parse_string(bots_json) if bots_json != "" else []
+	return {
+		"game_id": Const.game_id_env(),
+		"game_name": Const.game_name_env(),
+		"map_key": Const.map_key_env(),
+		"creator": Const.creator_env(),
+		"expected_peers": expected if typeof(expected) == TYPE_ARRAY else [],
+		"bot_names": bots if typeof(bots) == TYPE_ARRAY else [],
+		"listener_arn": Const.listener_arn_env(),
+		"tg_arn": Const.tg_arn_env(),
+	}
 
 
 func _on_game_finished() -> void:
@@ -171,14 +223,12 @@ func _upload_replay() -> void:
 
 
 func _teardown() -> void:
-	var listener_arn := Const.listener_arn_env()
-	var tg_arn := Const.tg_arn_env()
-	if listener_arn == "" or tg_arn == "":
+	if _listener_arn == "" or _tg_arn == "":
 		# No NLB listener was registered (e.g. local docker run); skip cleanup.
 		return
 	var payload := {
-		"listener_arn": listener_arn,
-		"tg_arn": tg_arn,
+		"listener_arn": _listener_arn,
+		"tg_arn": _tg_arn,
 	}
 	var result: Dictionary = await SidecarClient.post_json(self, "/teardown", payload, 30.0)
 	if not result.get("ok", false):

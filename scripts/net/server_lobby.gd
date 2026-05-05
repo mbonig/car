@@ -30,6 +30,12 @@ var maps: Dictionary = {} # map_key -> GameMap (cached for create_game)
 # via the game_assigned RPC.
 var game_player_tokens: Dictionary = {}
 
+# Lobby-mode state. game_id -> { state: "connecting"|"ready"|"unavailable",
+# message: String }. Reflects the warm-task pool reservation for each
+# waiting room. Broadcast over the warm_status RPC; the waiting room UI
+# gates the start button on state == "ready".
+var warm_status: Dictionary = {}
+
 # Game-mode state. Populated by game_main.gd at boot. username -> token. Empty
 # in any other mode (no token required).
 var expected_tokens: Dictionary = {}
@@ -131,6 +137,15 @@ func handle_create_game(peer_id: int, name: String, map_key: String) -> void:
 	Net.game_created.rpc_id(peer_id, game_id)
 	print("[Lobby] create_game id=%s creator=%s" % [game_id, creator])
 
+	# Lobby mode: kick off a warm-slot reservation so the start button can
+	# enable as soon as a server is ready. Dev mode runs games in-process,
+	# so the start button can enable immediately.
+	if Const.server_mode() == Const.MODE_LOBBY:
+		_set_warm_status(game_id, "connecting", "Connecting to game server...")
+		_reserve_warm_slot(game_id)
+	else:
+		_set_warm_status(game_id, "ready", "")
+
 
 func handle_join_game(peer_id: int, game_id: String) -> void:
 	if not peer_to_username.has(peer_id):
@@ -148,8 +163,10 @@ func handle_join_game(peer_id: int, game_id: String) -> void:
 		# Already in the game; just resync.
 		sg.register_peer(peer_id)
 		sg.emit_initial_state_to(peer_id)
+		_send_warm_status_to(peer_id, game_id)
 		return
 	_add_player_to_game(sg, username, peer_id)
+	_send_warm_status_to(peer_id, game_id)
 
 
 func handle_start_game(peer_id: int, game_id: String, map_key: String) -> void:
@@ -260,7 +277,11 @@ func handle_leave_game(peer_id: int, game_id: String) -> void:
 	if sg.players.is_empty() and sg.game.status == Const.STATUS_WAITING_ROOM:
 		games.erase(game_id)
 		game_player_tokens.erase(game_id)
+		warm_status.erase(game_id)
 		sg.queue_free()
+		# Lobby mode: release the warm slot we'd reserved for this room.
+		if Const.server_mode() == Const.MODE_LOBBY:
+			_release_warm_slot(game_id)
 
 
 func handle_update_player_connection(peer_id: int, game_id: String) -> void:
@@ -433,15 +454,24 @@ func _start_game_via_sidecar(sg: ServerGame, map_key: String) -> void:
 	}
 
 	var notify_peers: Array = sg.connected_peers.duplicate()
-	print("[Lobby] provisioning game_id=%s humans=%d bots=%d" % [game_id, expected_peers.size(), bot_names.size()])
-	var result: Dictionary = await SidecarClient.post_json(self, "/provision-game", payload, 180.0)
+	print("[Lobby] starting game_id=%s humans=%d bots=%d" % [game_id, expected_peers.size(), bot_names.size()])
+	# Fast path: push the assignment to the warm slot we reserved at
+	# create-game time.
+	var result: Dictionary = await SidecarClient.post_json(self, "/assign-reserved", payload, 15.0)
 	if not result.get("ok", false) or typeof(result.get("body")) != TYPE_DICTIONARY:
-		var err_str: String = str(result.get("error", "unknown"))
-		push_warning("[Lobby] provision failed for %s: %s" % [game_id, err_str])
-		for peer_id in notify_peers:
-			Net.error_msg.rpc_id(peer_id, "provision_failed", err_str)
-		# Leave the game in waiting-room so the creator can retry.
-		return
+		# Slow-path fallback: spin up a fresh task synchronously. Used when
+		# the reservation was lost (sidecar restart, sweeper TTL, etc.).
+		push_warning("[Lobby] assign-reserved failed for %s: %s; falling back to /provision-game" % [game_id, str(result.get("error", "unknown"))])
+		_set_warm_status(game_id, "connecting", "Provisioning game server...")
+		result = await SidecarClient.post_json(self, "/provision-game", payload, 180.0)
+		if not result.get("ok", false) or typeof(result.get("body")) != TYPE_DICTIONARY:
+			var err_str: String = str(result.get("error", "unknown"))
+			push_warning("[Lobby] provision failed for %s: %s" % [game_id, err_str])
+			_set_warm_status(game_id, "unavailable", "Game server unavailable, please retry")
+			for peer_id in notify_peers:
+				Net.error_msg.rpc_id(peer_id, "provision_failed", err_str)
+			# Leave the game in waiting-room so the creator can retry.
+			return
 
 	var body: Dictionary = result["body"]
 	var host: String = str(body.get("host", ""))
@@ -462,8 +492,55 @@ func _start_game_via_sidecar(sg: ServerGame, map_key: String) -> void:
 	# The game task is now authoritative for this game; drop our placeholder.
 	games.erase(game_id)
 	game_player_tokens.erase(game_id)
+	warm_status.erase(game_id)
 	sg.queue_free()
 	print("[Lobby] handed off game %s to %s:%d" % [game_id, host, port])
+
+
+# Warm-task pool helpers (lobby mode only).
+#
+# A creator opening a waiting room reserves the next warm slot. The sidecar
+# either pops one from its in-memory pool or provisions a fresh task as a
+# fallback. The waiting room shows "connecting..." until the slot is ready,
+# at which point the start button enables.
+func _reserve_warm_slot(game_id: String) -> void:
+	var result: Dictionary = await SidecarClient.post_json(self, "/reserve-slot", {"game_id": game_id}, 180.0)
+	# The waiting room may have been disbanded while we waited; bail.
+	if not games.has(game_id):
+		return
+	if result.get("ok", false) and typeof(result.get("body")) == TYPE_DICTIONARY:
+		_set_warm_status(game_id, "ready", "")
+	else:
+		var err_str: String = str(result.get("error", "unknown"))
+		push_warning("[Lobby] reserve-slot failed for %s: %s" % [game_id, err_str])
+		_set_warm_status(game_id, "unavailable", "Game server unavailable, please retry")
+
+
+func _release_warm_slot(game_id: String) -> void:
+	# Fire-and-forget — the slot belongs to the sidecar's internal state, and
+	# leaks are caught by the periodic sweeper if this call drops.
+	var result: Dictionary = await SidecarClient.post_json(self, "/release-slot", {"game_id": game_id}, 30.0)
+	if not result.get("ok", false):
+		push_warning("[Lobby] release-slot failed for %s: %s" % [game_id, str(result.get("error", ""))])
+
+
+func _set_warm_status(game_id: String, state: String, message: String) -> void:
+	warm_status[game_id] = {"state": state, "message": message}
+	_broadcast_warm_status(game_id)
+
+
+func _broadcast_warm_status(game_id: String) -> void:
+	if not games.has(game_id):
+		return
+	var entry: Dictionary = warm_status.get(game_id, {"state": "ready", "message": ""})
+	var sg: ServerGame = games[game_id]
+	for peer_id in sg.connected_peers:
+		Net.warm_status.rpc_id(peer_id, game_id, entry["state"], entry["message"])
+
+
+func _send_warm_status_to(peer_id: int, game_id: String) -> void:
+	var entry: Dictionary = warm_status.get(game_id, {"state": "ready", "message": ""})
+	Net.warm_status.rpc_id(peer_id, game_id, entry["state"], entry["message"])
 
 
 func _fetch_replay_via_sidecar(peer_id: int, game_id: String) -> void:

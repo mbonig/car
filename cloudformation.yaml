@@ -55,6 +55,10 @@ Parameters:
   HealthPort:
     Type: Number
     Default: 4434
+  ControlPort:
+    Type: Number
+    Default: 8081
+    Description: TCP port the game-task sidecar listens on for the lobby's cross-task /assign push (warm-task pool control plane).
   ListenerPortMin:
     Type: Number
     Default: 40000
@@ -326,6 +330,19 @@ Resources:
           CidrIp: 0.0.0.0/0
           Description: NLB health check
 
+  # Lobby pushes the per-game Assignment to a warm task's sidecar over the
+  # private VPC. Restrict ingress to the lobby SG so no other ENIs can call
+  # /assign and hijack a warm slot.
+  GameTaskControlIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref GameTaskSecurityGroup
+      IpProtocol: tcp
+      FromPort: !Ref ControlPort
+      ToPort: !Ref ControlPort
+      SourceSecurityGroupId: !Ref LobbyTaskSecurityGroup
+      Description: Lobby sidecar -> game sidecar /assign control port
+
   NLB:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
     Properties:
@@ -521,6 +538,8 @@ Resources:
               Value: !Ref GamePort
             - Name: COPS_HEALTH_PORT
               Value: !Ref HealthPort
+            - Name: COPS_CONTROL_PORT
+              Value: !Ref ControlPort
             - Name: COPS_LISTENER_PORT_MIN
               Value: !Ref ListenerPortMin
             - Name: COPS_LISTENER_PORT_MAX
@@ -564,6 +583,8 @@ Resources:
               Value: !Ref GamePort
             - Name: COPS_HEALTH_PORT
               Value: !Ref HealthPort
+            - Name: COPS_CONTROL_PORT
+              Value: !Ref ControlPort
             - Name: COPS_SIDECAR_URL
               Value: "http://127.0.0.1:8080"
             - Name: COPS_REPLAY_BUCKET
@@ -583,6 +604,11 @@ Resources:
           Essential: true
           Cpu: !Ref SidecarCpu
           Memory: !Ref SidecarMemory
+          PortMappings:
+            # Cross-task /assign control plane. ENI-bound (awsvpc), restricted
+            # to the lobby SG via GameTaskControlIngress.
+            - ContainerPort: !Ref ControlPort
+              Protocol: tcp
           Environment:
             - Name: COPS_MODE
               Value: "game"
@@ -590,6 +616,8 @@ Resources:
               Value: !Ref AWS::Region
             - Name: COPS_STACK
               Value: !Ref AWS::StackName
+            - Name: COPS_CONTROL_PORT
+              Value: !Ref ControlPort
             - Name: COPS_REPLAY_BUCKET
               Value: !Ref ReplayBucket
             - Name: COPS_VOICE_BUCKET

@@ -21,11 +21,16 @@ signal voice_frame_signal(speaker: String, seq: int, pcm: PackedByteArray)
 signal voice_state_updated_signal(game_id: String, player_name: String, self_muted: bool)
 signal report_ack_signal(report_id: String, ok: bool, message: String)
 signal highlighter_updated_signal(player_name: String, world_pos: Vector2)
+signal warm_status_signal(game_id: String, state: String, message: String)
 
 # Local cache: most-recent payloads per game so newly-arriving scenes can
 # read current state without re-RPCing.
 var games: Dictionary = {} # game_id -> Dictionary (latest game_data)
 var players_by_game: Dictionary = {} # game_id -> { player_name: Dictionary }
+# Warm-task pool status per game. game_id -> {state, message}. Lets the
+# waiting room read current status synchronously on _ready (the RPC may
+# have arrived before the scene loaded).
+var warm_status_by_game: Dictionary = {}
 var connected: bool = false
 
 # Tracks which room the local player is "in" for voice purposes (the waiting
@@ -217,6 +222,11 @@ func on_report_ack(report_id: String, ok: bool, message: String) -> void:
 
 func on_highlighter_relay(player_name: String, x: float, y: float) -> void:
 	emit_signal("highlighter_updated_signal", player_name, Vector2(x, y))
+
+
+func on_warm_status(game_id: String, state: String, message: String) -> void:
+	warm_status_by_game[game_id] = {"state": state, "message": message}
+	emit_signal("warm_status_signal", game_id, state, message)
 
 
 # ─────────── Lobby → game-task handoff ───────────

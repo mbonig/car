@@ -14,6 +14,9 @@ var _game: Dictionary = {}
 var _players: Dictionary = {}
 var _voice_capture: VoiceCapture
 var _voice_playback: VoicePlayback
+# Warm-task pool readiness. "ready" gates the start button.
+var _warm_state: String = "connecting"
+var _warm_message: String = "Connecting to game server..."
 
 
 func _ready() -> void:
@@ -28,11 +31,16 @@ func _ready() -> void:
 	ClientNet.error_received.connect(_on_error)
 	ClientNet.voice_frame_signal.connect(_on_voice_frame)
 	ClientNet.report_ack_signal.connect(_on_report_ack)
+	ClientNet.warm_status_signal.connect(_on_warm_status)
 	# Pull cached state if it's already arrived.
 	if ClientNet.games.has(game_id):
 		_game = ClientNet.games[game_id]
 	if ClientNet.players_by_game.has(game_id):
 		_players = (ClientNet.players_by_game[game_id] as Dictionary).duplicate()
+	if ClientNet.warm_status_by_game.has(game_id):
+		var ws: Dictionary = ClientNet.warm_status_by_game[game_id]
+		_warm_state = str(ws.get("state", "connecting"))
+		_warm_message = str(ws.get("message", ""))
 	# Spec §18: voice in the waiting room is the same experience as in-game.
 	ClientNet.current_room_id = game_id
 	_voice_playback = VoicePlayback.new()
@@ -65,14 +73,28 @@ func _refresh() -> void:
 		var row: HBoxContainer = PlayerRow.build(name, is_bot, Color(0.25, 0.30, 0.40), creator, on_name_click)
 		_list.add_child(row)
 	_balance.text = Const.balance_hint(_players.size())
-	# Only the creator can start / add bots.
+	# Only the creator can start / add bots; start additionally gates on the
+	# warm game server being reserved and ready.
 	var is_creator: bool = (Username.username == _game.get("creator", ""))
 	_add_bot_btn.disabled = not is_creator
-	_start_btn.disabled = not is_creator or _players.size() < Const.MIN_PLAYERS
+	_start_btn.disabled = (not is_creator) or (_players.size() < Const.MIN_PLAYERS) or (_warm_state != "ready")
+	# Surface the connection status when the server isn't ready yet. The
+	# label is otherwise used for error/report acks, so only overwrite while
+	# we're actively waiting on a server.
+	if _warm_state != "ready":
+		_status.text = _warm_message
 	# If status flipped to setup/playing, transition to GameBoard.
 	var status: String = _game.get("status", "")
 	if status == Const.STATUS_SETUP or status == Const.STATUS_PLAYING:
 		_go_to_game_board()
+
+
+func _on_warm_status(g_id: String, state: String, message: String) -> void:
+	if g_id != game_id:
+		return
+	_warm_state = state
+	_warm_message = message
+	_refresh()
 
 
 func _on_add_bot() -> void:

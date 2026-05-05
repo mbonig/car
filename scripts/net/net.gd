@@ -193,6 +193,15 @@ func game_assigned(host: String, port: int, token: String, game_id: String) -> v
 	ClientNet.handle_game_assigned(host, port, token, game_id)
 
 
+# Warm-task pool status for a game's waiting room. State is one of
+# "connecting" / "ready" / "unavailable". Cloud only — dev mode skips this.
+# The waiting room gates the start button on state == "ready".
+@rpc("authority", "reliable")
+func warm_status(game_id: String, state: String, message: String) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_warm_status(game_id, state, message)
+
+
 # ───── Voice comms (spec §18, server → client) ─────
 
 @rpc("authority", "unreliable_ordered")

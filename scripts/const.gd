@@ -36,6 +36,7 @@ const LONG_LINE_COLOR: Color = Color("#e74c3c")
 const DEFAULT_SERVER_HOST: String = "127.0.0.1"
 const DEFAULT_SERVER_PORT: int = 24565
 const DEFAULT_HEALTH_PORT: int = 4434
+const DEFAULT_CONTROL_PORT: int = 8081
 const DEFAULT_SIDECAR_URL: String = "http://127.0.0.1:8080"
 
 const MODE_DEV: String = "dev"        # monolithic local server, lobby + games in one process
@@ -94,6 +95,13 @@ static func health_port() -> int:
 	if v != "":
 		return int(v)
 	return DEFAULT_HEALTH_PORT
+
+
+static func control_port() -> int:
+	var v := OS.get_environment("COPS_CONTROL_PORT")
+	if v != "":
+		return int(v)
+	return DEFAULT_CONTROL_PORT
 
 
 static func sidecar_url() -> String:

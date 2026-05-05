@@ -34,7 +34,27 @@ static func post_json(host: Node, path: String, payload: Dictionary, timeout_s: 
 
 	var result: Array = await req.request_completed
 	req.queue_free()
+	return _decode_result(result)
 
+
+static func get_json(host: Node, path: String, timeout_s: float = DEFAULT_TIMEOUT_SECONDS) -> Dictionary:
+	# Mirror of post_json for GET. Used by the game task's assignment poll.
+	var req := HTTPRequest.new()
+	req.timeout = timeout_s
+	host.add_child(req)
+	var url := base_url() + path
+	var headers := PackedStringArray(["Accept: application/json"])
+	var err := req.request(url, headers, HTTPClient.METHOD_GET)
+	if err != OK:
+		req.queue_free()
+		return {"ok": false, "status": 0, "body": null, "error": "request_init_error=%d" % err}
+
+	var result: Array = await req.request_completed
+	req.queue_free()
+	return _decode_result(result)
+
+
+static func _decode_result(result: Array) -> Dictionary:
 	var res_code: int = int(result[1])
 	var body_bytes: PackedByteArray = result[3]
 	var body_text := body_bytes.get_string_from_utf8()
