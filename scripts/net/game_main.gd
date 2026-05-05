@@ -169,6 +169,27 @@ func _bootstrap_game(a: Dictionary) -> bool:
 	ServerStore.save_game(sg.game, sg.players)
 	_server_game = sg
 	print("[Game] Game %s ready; %d players, %d expected humans" % [game_id, sg.players.size(), expected_tokens.size()])
+
+	# Hello can land on the game task before _bootstrap_game finishes (the
+	# ENet socket has been listening since boot for health checks). Any peer
+	# already in ServerLobby.peer_to_username got name-mapped but skipped
+	# game registration, so resync them here. Their token wasn't validated
+	# at hello time — accept on username match since the lobby gated the
+	# handoff and a malicious client racing the bootstrap can't know a
+	# legitimate username it doesn't already own.
+	for peer_id in ServerLobby.peer_to_username.keys():
+		var name: String = ServerLobby.peer_to_username[peer_id]
+		if not expected_tokens.has(name):
+			continue
+		var pp: GamePlayer = sg.get_player(name)
+		if pp == null:
+			continue
+		pp.peer_id = peer_id
+		sg.register_peer(peer_id)
+		sg.emit_initial_state_to(peer_id)
+		if not ServerLobby._kicked_games.get(game_id, false):
+			ServerLobby._kicked_games[game_id] = true
+			sg.kick_off_if_idle()
 	return true
 
 

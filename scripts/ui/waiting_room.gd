@@ -17,6 +17,9 @@ var _voice_playback: VoicePlayback
 # Warm-task pool readiness. "ready" gates the start button.
 var _warm_state: String = "connecting"
 var _warm_message: String = "Connecting to game server..."
+# True while _status is showing a warm/connection message we own — lets us
+# clear it once the server is ready without clobbering error/report-ack text.
+var _status_owned_by_warm: bool = true
 
 
 func _ready() -> void:
@@ -86,8 +89,13 @@ func _refresh() -> void:
 	# we're actively waiting on a server.
 	if not ClientNet.connected:
 		_status.text = "Disconnected from server."
+		_status_owned_by_warm = true
 	elif _warm_state != "ready":
 		_status.text = _warm_message
+		_status_owned_by_warm = true
+	elif _status_owned_by_warm:
+		_status.text = ""
+		_status_owned_by_warm = false
 	# If status flipped to setup/playing, transition to GameBoard.
 	var status: String = _game.get("status", "")
 	if status == Const.STATUS_SETUP or status == Const.STATUS_PLAYING:
@@ -150,6 +158,7 @@ func _on_player_updated(g_id: String, p: Dictionary) -> void:
 
 func _on_error(_code: String, message: String) -> void:
 	_status.text = "Error: " + message
+	_status_owned_by_warm = false
 
 
 func _on_voice_frame(speaker: String, seq: int, pcm: PackedByteArray) -> void:
@@ -159,6 +168,7 @@ func _on_voice_frame(speaker: String, seq: int, pcm: PackedByteArray) -> void:
 
 func _on_report_ack(_report_id: String, ok: bool, message: String) -> void:
 	_status.text = "Report submitted." if ok else ("Report failed: " + message)
+	_status_owned_by_warm = false
 
 
 func _open_report_modal(reported: String) -> void:
