@@ -41,6 +41,10 @@ const WARM_SLOT_TTL_SECS: i64 = 30 * 60;
 const REFILLER_INTERVAL_SECS: u64 = 10;
 const SWEEPER_INTERVAL_SECS: u64 = 60;
 const RESERVE_GRACE_SECS: u64 = 5;
+// A game match has a hard cap. If a game task is still RUNNING this long
+// after assignment, the sweeper force-stops it and tears down the
+// listener/TG. 90 minutes is well past any reasonable Cops & Robbers match.
+const MAX_GAME_DURATION_SECS: i64 = 90 * 60;
 
 #[derive(Clone, Serialize)]
 struct WarmSlot {
@@ -51,6 +55,16 @@ struct WarmSlot {
     listener_arn: String,
     tg_arn: String,
     created_at: i64,
+}
+
+// Tracks a game task that has been assigned (the lobby pushed an Assignment
+// to a warm slot's sidecar). Used by the sweeper to force-stop runaway
+// games and to free AWS resources promptly when a game ends.
+#[derive(Clone, Serialize)]
+struct AssignedTask {
+    game_id: String,
+    slot: WarmSlot,
+    assigned_at: i64,
 }
 
 #[derive(Clone)]
@@ -74,6 +88,7 @@ struct AppState {
     // Lobby-only.
     warm_pool: Arc<Mutex<Vec<WarmSlot>>>,
     reservations: Arc<Mutex<HashMap<String, WarmSlot>>>,
+    assigned: Arc<Mutex<HashMap<String, AssignedTask>>>,
     pool_inflight: Arc<AtomicUsize>,
     // Game-only.
     assignment: Arc<Mutex<Option<Assignment>>>,
@@ -143,8 +158,10 @@ struct ReserveResponse {
 struct WarmPoolStatusResponse {
     pool_size: usize,
     reservations: usize,
+    assigned: usize,
     inflight: usize,
     slots: Vec<WarmSlot>,
+    assigned_games: Vec<AssignedTask>,
 }
 
 #[derive(Deserialize)]
@@ -158,6 +175,8 @@ struct UploadReplayRequest {
     game_id: String,
     game: serde_json::Value,
     moves: serde_json::Value,
+    #[serde(default)]
+    players: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -191,6 +210,12 @@ const VOICE_REPORT_TTL_DAYS: i64 = 14;
 struct FetchReplayResponse {
     game: serde_json::Value,
     moves: serde_json::Value,
+    #[serde(default, skip_serializing_if = "is_null")]
+    players: serde_json::Value,
+}
+
+fn is_null(v: &serde_json::Value) -> bool {
+    v.is_null()
 }
 
 struct AppError {
@@ -279,6 +304,7 @@ async fn main() -> anyhow::Result<()> {
             .expect("reqwest client"),
         warm_pool: Arc::new(Mutex::new(Vec::new())),
         reservations: Arc::new(Mutex::new(HashMap::new())),
+        assigned: Arc::new(Mutex::new(HashMap::new())),
         pool_inflight: Arc::new(AtomicUsize::new(0)),
         assignment: Arc::new(Mutex::new(None)),
     });
@@ -520,6 +546,16 @@ async fn assign_reserved(
         return Err(e);
     }
     info!(game = %req.game_id, slot = %slot.slot_id, "assignment pushed");
+    // Track the now-active game so the sweeper can detect a STOPPED task
+    // (game ended cleanly) or force-stop a runaway one (max-duration TTL).
+    s.assigned.lock().unwrap().insert(
+        req.game_id.clone(),
+        AssignedTask {
+            game_id: req.game_id.clone(),
+            slot: slot.clone(),
+            assigned_at: now_unix(),
+        },
+    );
     Ok(Json(ProvisionResponse {
         host: s.nlb_dns.clone(),
         port: slot.listener_port,
@@ -535,12 +571,16 @@ async fn warm_pool_status(
     require_lobby(&s)?;
     let slots: Vec<WarmSlot> = s.warm_pool.lock().unwrap().clone();
     let reservations = s.reservations.lock().unwrap().len();
+    let assigned_games: Vec<AssignedTask> =
+        s.assigned.lock().unwrap().values().cloned().collect();
     let inflight = s.pool_inflight.load(Ordering::SeqCst);
     Ok(Json(WarmPoolStatusResponse {
         pool_size: slots.len(),
         reservations,
+        assigned: assigned_games.len(),
         inflight,
         slots,
+        assigned_games,
     }))
 }
 
@@ -630,6 +670,9 @@ async fn teardown(
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
+// Write the entire end-of-game state — game record (incl. map nodes/edges,
+// robber path, winner), full move history, and player roster — to a single
+// S3 object keyed by game_id. This is the authoritative replay record.
 async fn upload_replay(
     State(s): State<Arc<AppState>>,
     Json(req): Json<UploadReplayRequest>,
@@ -638,35 +681,28 @@ async fn upload_replay(
     if s.replay_bucket.is_empty() {
         return Err(AppError::server("COPS_REPLAY_BUCKET not set"));
     }
-    let game_body = serde_json::to_vec(&req.game)
-        .map_err(|e| AppError::server(format!("encode game: {}", e)))?;
-    let moves_body = serde_json::to_vec(&req.moves)
-        .map_err(|e| AppError::server(format!("encode moves: {}", e)))?;
-
-    let game_key = format!("{}/game.json", req.game_id);
-    let moves_key = format!("{}/moves.json", req.game_id);
-
-    s.s3
-        .put_object()
-        .bucket(&s.replay_bucket)
-        .key(&game_key)
-        .body(ByteStream::from(game_body))
-        .content_type("application/json")
-        .send()
-        .await
-        .map_err(|e| AppError::server(format!("put game.json: {}", err_str(&e))))?;
+    let combined = serde_json::json!({
+        "game_id": req.game_id,
+        "saved_at": now_unix(),
+        "game": req.game,
+        "moves": req.moves,
+        "players": req.players,
+    });
+    let body = serde_json::to_vec(&combined)
+        .map_err(|e| AppError::server(format!("encode replay: {}", e)))?;
+    let key = format!("{}.json", req.game_id);
 
     s.s3
         .put_object()
         .bucket(&s.replay_bucket)
-        .key(&moves_key)
-        .body(ByteStream::from(moves_body))
+        .key(&key)
+        .body(ByteStream::from(body))
         .content_type("application/json")
         .send()
         .await
-        .map_err(|e| AppError::server(format!("put moves.json: {}", err_str(&e))))?;
+        .map_err(|e| AppError::server(format!("put {}: {}", key, err_str(&e))))?;
 
-    info!(game = %req.game_id, bucket = %s.replay_bucket, "replay uploaded");
+    info!(game = %req.game_id, bucket = %s.replay_bucket, key = %key, "replay uploaded");
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -678,12 +714,12 @@ async fn fetch_replay(
     if s.replay_bucket.is_empty() {
         return Err(AppError::server("COPS_REPLAY_BUCKET not set"));
     }
-    let game_key = format!("{}/game.json", req.game_id);
-    let moves_key = format!("{}/moves.json", req.game_id);
-
-    let game = get_json_object(&s, &game_key).await?;
-    let moves = get_json_object(&s, &moves_key).await?;
-    Ok(Json(FetchReplayResponse { game, moves }))
+    let key = format!("{}.json", req.game_id);
+    let combined = get_json_object(&s, &key).await?;
+    let game = combined.get("game").cloned().unwrap_or(serde_json::Value::Null);
+    let moves = combined.get("moves").cloned().unwrap_or(serde_json::Value::Array(vec![]));
+    let players = combined.get("players").cloned().unwrap_or(serde_json::Value::Null);
+    Ok(Json(FetchReplayResponse { game, moves, players }))
 }
 
 async fn submit_report(
@@ -1485,7 +1521,7 @@ async fn sweep_once(s: &AppState) {
     if s.cluster.is_empty() {
         return;
     }
-    // Snapshot current slots (pool + reservations).
+    // Snapshot the three lifecycle stages we track.
     let pool: Vec<WarmSlot> = s.warm_pool.lock().unwrap().clone();
     let reservations: Vec<(String, WarmSlot)> = s
         .reservations
@@ -1494,6 +1530,7 @@ async fn sweep_once(s: &AppState) {
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
+    let assigned: Vec<AssignedTask> = s.assigned.lock().unwrap().values().cloned().collect();
     let now = now_unix();
 
     // Check pool slots.
@@ -1525,6 +1562,71 @@ async fn sweep_once(s: &AppState) {
         if let Some(removed) = removed {
             info!(game = %game_id, slot = %removed.slot_id, "sweeper evicting reserved slot");
             teardown_slot(s, &removed).await;
+        }
+    }
+
+    // Assigned (in-game) tasks: drop bookkeeping when the game ends and
+    // cleanup any orphan AWS resources; force-stop runaway games.
+    for at in &assigned {
+        let status = describe_task_status(s, &at.slot.task_arn).await;
+        let age = now - at.assigned_at;
+        match status {
+            TaskStatus::Stopped => {
+                let removed = s.assigned.lock().unwrap().remove(&at.game_id);
+                if let Some(removed) = removed {
+                    info!(game = %at.game_id, slot = %removed.slot.slot_id, "sweeper: assigned task stopped, clearing tracking");
+                    // Defensive: the game's own /teardown should have deleted
+                    // the listener+TG. Best-effort cleanup catches any that
+                    // self-teardown missed (delete is idempotent).
+                    safe_delete_listener(s, &removed.slot.listener_arn).await;
+                    safe_delete_tg(s, &removed.slot.tg_arn).await;
+                }
+            }
+            TaskStatus::Running if age > MAX_GAME_DURATION_SECS => {
+                let removed = s.assigned.lock().unwrap().remove(&at.game_id);
+                if let Some(removed) = removed {
+                    warn!(game = %at.game_id, slot = %removed.slot.slot_id, age, "sweeper: force-stopping runaway game (exceeded MAX_GAME_DURATION)");
+                    teardown_slot(s, &removed.slot).await;
+                }
+            }
+            TaskStatus::Missing => {
+                // ECS doesn't know about it — stale record, drop tracking.
+                let removed = s.assigned.lock().unwrap().remove(&at.game_id);
+                if let Some(removed) = removed {
+                    info!(game = %at.game_id, slot = %removed.slot.slot_id, "sweeper: assigned task missing from ECS, clearing tracking");
+                    safe_delete_listener(s, &removed.slot.listener_arn).await;
+                    safe_delete_tg(s, &removed.slot.tg_arn).await;
+                }
+            }
+            _ => {} // Running but within budget — leave it alone.
+        }
+    }
+}
+
+enum TaskStatus { Running, Stopped, Missing, Other }
+
+async fn describe_task_status(s: &AppState, task_arn: &str) -> TaskStatus {
+    match s
+        .ecs
+        .describe_tasks()
+        .cluster(&s.cluster)
+        .tasks(task_arn)
+        .send()
+        .await
+    {
+        Ok(out) => {
+            let Some(t) = out.tasks.and_then(|v| v.into_iter().next()) else {
+                return TaskStatus::Missing;
+            };
+            match t.last_status.as_deref() {
+                Some("STOPPED") => TaskStatus::Stopped,
+                Some("RUNNING") => TaskStatus::Running,
+                _ => TaskStatus::Other,
+            }
+        }
+        Err(e) => {
+            warn!(arn = %task_arn, error = %err_str(&e), "describe_tasks in sweeper failed");
+            TaskStatus::Other
         }
     }
 }

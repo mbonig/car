@@ -210,10 +210,14 @@ func _upload_replay() -> void:
 	var moves_dicts: Array = []
 	for m in _server_game.moves:
 		moves_dicts.append(m.to_dict())
+	var player_dicts: Array = []
+	for p in _server_game.players:
+		player_dicts.append(p.to_dict())
 	var payload := {
 		"game_id": _server_game.game.id,
 		"game": _server_game.game.to_dict(),
 		"moves": moves_dicts,
+		"players": player_dicts,
 	}
 	var result: Dictionary = await SidecarClient.post_json(self, "/upload-replay", payload, 60.0)
 	if not result.get("ok", false):
