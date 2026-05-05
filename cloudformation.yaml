@@ -341,7 +341,7 @@ Resources:
       FromPort: !Ref ControlPort
       ToPort: !Ref ControlPort
       SourceSecurityGroupId: !Ref LobbyTaskSecurityGroup
-      Description: Lobby sidecar -> game sidecar /assign control port
+      Description: Lobby sidecar to game sidecar /assign control port
 
   NLB:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
