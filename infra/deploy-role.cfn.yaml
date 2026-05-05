@@ -208,8 +208,8 @@ Resources:
                   - s3:GetBucketTagging
                   - s3:PutBucketTagging
                   - s3:ListBucket
-                  - s3:PutBucketEncryption
-                  - s3:GetBucketEncryption
+                  - s3:PutEncryptionConfiguration
+                  - s3:GetEncryptionConfiguration
                   - s3:PutBucketPublicAccessBlock
                   - s3:GetBucketPublicAccessBlock
                   - s3:PutLifecycleConfiguration
