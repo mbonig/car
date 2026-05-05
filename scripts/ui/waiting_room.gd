@@ -86,8 +86,13 @@ func _refresh() -> void:
 	_start_btn.disabled = (not is_creator) or (_players.size() < Const.MIN_PLAYERS) or (_warm_state != "ready") or (not ClientNet.connected)
 	# Surface the connection status when the server isn't ready yet. The
 	# label is otherwise used for error/report acks, so only overwrite while
-	# we're actively waiting on a server.
-	if not ClientNet.connected:
+	# we're actively waiting on a server. During a lobby→game-task handoff
+	# `connected` flips false for ~one frame; show "Starting game..." instead
+	# of the alarming "Disconnected from server." flash.
+	if ClientNet.swapping_servers:
+		_status.text = "Starting game..."
+		_status_owned_by_warm = true
+	elif not ClientNet.connected:
 		_status.text = "Disconnected from server."
 		_status_owned_by_warm = true
 	elif _warm_state != "ready":

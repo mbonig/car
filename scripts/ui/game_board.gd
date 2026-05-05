@@ -323,9 +323,13 @@ func _redraw_pieces(player_dicts: Array, g: GameRecord) -> void:
 		if is_new or prev_loc == "":
 			piece.snap_to(target_pos, target_radius)
 		elif prev_loc == loc:
-			# Same node, but the offset/radius may have changed because the
-			# group resized. Animate in place (no edge to follow).
-			piece.animate_to(node.position, node.position, prev_offset, target_offset, target_radius, PackedVector2Array())
+			# Same node — only re-tween if the slot offset actually changed
+			# (group resized). Skipping the no-op tween matters because the
+			# server sends one player_updated per player after a move; without
+			# this guard, those follow-up redraws would kill the moving
+			# player's still-running cross-edge animation.
+			if not prev_offset.is_equal_approx(target_offset):
+				piece.animate_to(node.position, node.position, prev_offset, target_offset, target_radius, PackedVector2Array())
 		else:
 			var prev_node: MapNode = g.find_node(prev_loc)
 			var edge: MapEdge = GraphUtils.find_edge_between(g.edges, prev_loc, loc)

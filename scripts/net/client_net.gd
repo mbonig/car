@@ -52,8 +52,10 @@ const RECONNECT_RETRY_DELAY := 5.0
 var pending_hello_token: String = ""
 # Suppress connection_state_changed("disconnected") while we're closing the
 # lobby peer to swap to a game task — UI scenes treat "disconnected" as a
-# user-facing failure and we don't want them to bounce mid-handoff.
-var _swapping_servers: bool = false
+# user-facing failure and we don't want them to bounce mid-handoff. Public so
+# UI can also avoid showing "Disconnected" while connected is briefly false
+# during the swap.
+var swapping_servers: bool = false
 
 
 func _ready() -> void:
@@ -238,7 +240,7 @@ func on_warm_status(game_id: String, state: String, message: String) -> void:
 # handshake completes.
 func handle_game_assigned(host: String, port: int, token: String, game_id: String) -> void:
 	pending_hello_token = token
-	_swapping_servers = true
+	swapping_servers = true
 	emit_signal("game_handoff", host, port, game_id)
 	if multiplayer.multiplayer_peer != null:
 		multiplayer.multiplayer_peer.close()
@@ -261,7 +263,7 @@ func handle_game_assigned(host: String, port: int, token: String, game_id: Strin
 		emit_signal("connection_state_changed", "connecting")
 		var outcome := await _wait_for_peer_outcome(peer, RECONNECT_ATTEMPT_TIMEOUT)
 		if outcome == "connected":
-			_swapping_servers = false
+			swapping_servers = false
 			return
 		peer.close()
 		if multiplayer.multiplayer_peer == peer:
@@ -270,7 +272,7 @@ func handle_game_assigned(host: String, port: int, token: String, game_id: Strin
 			push_warning("[ClientNet] handoff %s — attempt %d/%d; retrying in %.1fs" % [outcome, attempt, RECONNECT_MAX_ATTEMPTS, RECONNECT_RETRY_DELAY])
 			await get_tree().create_timer(RECONNECT_RETRY_DELAY).timeout
 	push_error("[ClientNet] handoff exhausted %d attempts to %s:%d" % [RECONNECT_MAX_ATTEMPTS, host, port])
-	_swapping_servers = false
+	swapping_servers = false
 	emit_signal("connection_state_changed", "error")
 
 
@@ -319,6 +321,6 @@ func _on_connection_failed() -> void:
 
 func _on_server_disconnected() -> void:
 	connected = false
-	if _swapping_servers:
+	if swapping_servers:
 		return
 	emit_signal("connection_state_changed", "disconnected")
