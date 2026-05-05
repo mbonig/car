@@ -1,6 +1,5 @@
 class_name NodeView extends Node2D
 
-signal clicked
 signal hovered
 signal unhovered
 
@@ -14,7 +13,9 @@ var _hover: bool = false
 
 
 func _ready() -> void:
-	$Area2D.input_event.connect(_on_area_input)
+	# Mouse buttons are NOT consumed here — MapView owns press/release/motion
+	# routing (click vs. drag-pan vs. drag-node) so it can use world-position
+	# hit-testing. Area2D stays only for hover detection.
 	$Area2D.mouse_entered.connect(func():
 		_hover = true
 		queue_redraw()
@@ -70,9 +71,3 @@ func _draw() -> void:
 		draw_string(font, Vector2(-text_w / 2.0, 8), label, HORIZONTAL_ALIGNMENT_CENTER, -1, LABEL_FONT_SIZE, Color(0.88, 0.88, 0.92))
 
 
-func _on_area_input(_viewport: Node, event: InputEvent, _shape_idx: int) -> void:
-	if event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
-			clicked.emit()
-			get_viewport().set_input_as_handled()

@@ -21,9 +21,6 @@ const USER_MAPS_DIR := "user://maps"
 @onready var _new_btn: Button = $UI/Toolbar/Margin/HBox/NewBtn
 @onready var _open_btn: Button = $UI/Toolbar/Margin/HBox/OpenBtn
 @onready var _save_btn: Button = $UI/Toolbar/Margin/HBox/SaveBtn
-@onready var _save_as_btn: Button = $UI/Toolbar/Margin/HBox/SaveAsBtn
-@onready var _export_btn: Button = $UI/Toolbar/Margin/HBox/ExportBtn
-@onready var _import_btn: Button = $UI/Toolbar/Margin/HBox/ImportBtn
 @onready var _undo_btn: Button = $UI/Toolbar/Margin/HBox/UndoBtn
 @onready var _redo_btn: Button = $UI/Toolbar/Margin/HBox/RedoBtn
 @onready var _back_btn: Button = $UI/Toolbar/Margin/HBox/BackBtn
@@ -45,9 +42,13 @@ func _ready() -> void:
 	_state.map.display_name = "Untitled Map"
 
 	_map_view.allow_canvas_click = true
+	_map_view.allow_node_drag = true
 	_map_view.set_map(_state.map)
 	_map_view.node_clicked.connect(_on_node_clicked)
 	_map_view.canvas_clicked.connect(_on_canvas_clicked)
+	_map_view.node_drag_ended.connect(_on_node_drag_ended)
+	_map_view.edge_clicked.connect(_on_edge_clicked)
+	_map_view.edge_handle_drag_ended.connect(_on_edge_handle_drag_ended)
 
 	_select_btn.pressed.connect(func(): _set_tool(Tool.SELECT))
 	_place_btn.pressed.connect(func(): _set_tool(Tool.PLACE_NODE))
@@ -55,9 +56,6 @@ func _ready() -> void:
 	_new_btn.pressed.connect(_on_new)
 	_open_btn.pressed.connect(_on_open)
 	_save_btn.pressed.connect(_on_save)
-	_save_as_btn.pressed.connect(_on_save_as)
-	_export_btn.pressed.connect(_on_export_json)
-	_import_btn.pressed.connect(_on_import_json)
 	_undo_btn.pressed.connect(_on_undo)
 	_redo_btn.pressed.connect(_on_redo)
 	_back_btn.pressed.connect(func():
@@ -81,6 +79,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_tool(Tool.PLACE_NODE)
 		elif k.keycode == KEY_3:
 			_set_tool(Tool.CONNECT_EDGES)
+		elif k.keycode == KEY_DELETE or k.keycode == KEY_BACKSPACE:
+			# Inspector text fields receive the key first via gui_input, so this
+			# only fires when the canvas has focus — safe to delete.
+			if _state.selected_node_id != "":
+				_delete_selected_node()
+			elif _state.selected_edge_index != -1:
+				_delete_selected_edge()
 
 
 func _set_tool(t: int) -> void:
@@ -101,6 +106,7 @@ func _on_node_clicked(node_id: String) -> void:
 		Tool.SELECT:
 			_state.selected_node_id = node_id
 			_state.selected_edge_index = -1
+			_map_view.set_selected_edge(-1)
 			_map_view.clear_highlights()
 			_map_view.highlight_node(node_id, true)
 			_refresh_inspector()
@@ -126,13 +132,69 @@ func _on_node_clicked(node_id: String) -> void:
 				_map_view.clear_highlights()
 
 
+func _on_node_drag_ended(node_id: String, from_pos: Vector2, to_pos: Vector2) -> void:
+	if from_pos == to_pos:
+		return
+	_state.push_undo(
+		func(): _apply_node_position(node_id, from_pos),
+		func(): _apply_node_position(node_id, to_pos))
+	if _state.selected_node_id == node_id:
+		_refresh_inspector()
+	_set_status("Moved node %s to (%d, %d)." % [node_id, int(to_pos.x), int(to_pos.y)])
+
+
+func _apply_node_position(node_id: String, pos: Vector2) -> void:
+	var n := _state.map.find_node(node_id)
+	if n == null:
+		return
+	n.position = pos
+	_map_view.refresh_node(node_id)
+	_map_view.refresh_edges()
+	if _state.selected_node_id == node_id:
+		_refresh_inspector()
+
+
 func _on_canvas_clicked(world_pos: Vector2) -> void:
 	if _tool == Tool.PLACE_NODE:
 		_create_node(world_pos)
 	elif _tool == Tool.SELECT:
 		_state.selected_node_id = ""
 		_state.selected_edge_index = -1
+		_map_view.set_selected_edge(-1)
 		_map_view.clear_highlights()
+		_refresh_inspector()
+
+
+func _on_edge_clicked(edge_index: int) -> void:
+	if _tool != Tool.SELECT:
+		return
+	_state.selected_node_id = ""
+	_state.selected_edge_index = edge_index
+	_map_view.clear_highlights()
+	_map_view.set_selected_edge(edge_index)
+	_refresh_inspector()
+
+
+func _on_edge_handle_drag_ended(edge_index: int, handle_index: int, from_pos: Vector2, to_pos: Vector2) -> void:
+	if from_pos == to_pos:
+		return
+	_state.push_undo(
+		func(): _apply_edge_handle_position(edge_index, handle_index, from_pos),
+		func(): _apply_edge_handle_position(edge_index, handle_index, to_pos))
+	if _state.selected_edge_index == edge_index:
+		_refresh_inspector()
+	_set_status("Moved curve handle to (%d, %d)." % [int(to_pos.x), int(to_pos.y)])
+
+
+func _apply_edge_handle_position(edge_index: int, handle_index: int, pos: Vector2) -> void:
+	if edge_index < 0 or edge_index >= _state.map.edges.size():
+		return
+	var e: MapEdge = _state.map.edges[edge_index]
+	if handle_index < 0 or handle_index >= e.control_points.size():
+		return
+	e.control_points[handle_index] = pos
+	_map_view.refresh_edges()
+	if _state.selected_edge_index == edge_index:
 		_refresh_inspector()
 
 
@@ -198,33 +260,43 @@ func _refresh_inspector() -> void:
 	for child in _inspector_box.get_children():
 		child.queue_free()
 
+	if _state.selected_edge_index != -1:
+		_build_edge_inspector()
+		return
+	if _state.selected_node_id != "":
+		_build_node_inspector()
+		return
+
 	var title := Label.new()
 	title.add_theme_font_size_override("font_size", 16)
-	if _state.selected_node_id == "":
-		title.text = "Map: " + _state.map.display_name
-		_inspector_box.add_child(title)
-		_inspector_box.add_child(_make_label("Nodes: %d" % _state.map.nodes.size()))
-		_inspector_box.add_child(_make_label("Edges: %d" % _state.map.edges.size()))
-		_inspector_box.add_child(_make_label("Path: %s" % (_current_path if _current_path != "" else "(unsaved)")))
+	title.text = "Map: " + _state.map.display_name
+	_inspector_box.add_child(title)
+	_inspector_box.add_child(_make_label("Nodes: %d" % _state.map.nodes.size()))
+	_inspector_box.add_child(_make_label("Edges: %d" % _state.map.edges.size()))
+	_inspector_box.add_child(_make_label("Path: %s" % (_current_path if _current_path != "" else "(unsaved)")))
 
-		var name_field := LineEdit.new()
-		name_field.placeholder_text = "Display name"
-		name_field.text = _state.map.display_name
-		name_field.text_submitted.connect(func(t: String):
-			_state.map.display_name = t
-			_set_status("Name set."))
-		_inspector_box.add_child(_make_label("Display name:"))
-		_inspector_box.add_child(name_field)
+	var name_field := LineEdit.new()
+	name_field.placeholder_text = "Display name"
+	name_field.text = _state.map.display_name
+	name_field.text_submitted.connect(func(t: String):
+		_state.map.display_name = t
+		_set_status("Name set."))
+	_inspector_box.add_child(_make_label("Display name:"))
+	_inspector_box.add_child(name_field)
 
-		var key_field := LineEdit.new()
-		key_field.placeholder_text = "Map key (e.g. map_01)"
-		key_field.text = _state.map.key
-		key_field.text_submitted.connect(func(t: String):
-			_state.map.key = t
-			_set_status("Key set."))
-		_inspector_box.add_child(_make_label("Key:"))
-		_inspector_box.add_child(key_field)
-		return
+	var key_field := LineEdit.new()
+	key_field.placeholder_text = "Map key (e.g. map_01)"
+	key_field.text = _state.map.key
+	key_field.text_submitted.connect(func(t: String):
+		_state.map.key = t
+		_set_status("Key set."))
+	_inspector_box.add_child(_make_label("Key:"))
+	_inspector_box.add_child(key_field)
+
+
+func _build_node_inspector() -> void:
+	var title := Label.new()
+	title.add_theme_font_size_override("font_size", 16)
 
 	var n := _state.map.find_node(_state.selected_node_id)
 	if n == null:
@@ -270,22 +342,161 @@ func _refresh_inspector() -> void:
 		_inspector_box.add_child(cb)
 
 	var del_btn := Button.new()
-	del_btn.text = "Delete node"
-	del_btn.pressed.connect(func():
-		var node_id := n.id
-		var copy := n.duplicate_node()
-		var incident: Array = []
-		for e in _state.map.edges:
-			if e.has_node_id(node_id):
-				incident.append(e)
-		_map_view.remove_node(node_id)
-		_state.selected_node_id = ""
-		_state.push_undo(
-			func(): _undo_delete_node(copy, incident),
-			func(): _map_view.remove_node(node_id))
-		_refresh_inspector()
-		_set_status("Deleted node %s." % node_id))
+	del_btn.text = "Delete node (Del)"
+	del_btn.pressed.connect(_delete_selected_node)
 	_inspector_box.add_child(del_btn)
+
+
+func _build_edge_inspector() -> void:
+	var idx: int = _state.selected_edge_index
+	if idx < 0 or idx >= _state.map.edges.size():
+		_state.selected_edge_index = -1
+		_map_view.set_selected_edge(-1)
+		_refresh_inspector()
+		return
+	var e: MapEdge = _state.map.edges[idx]
+
+	var title := Label.new()
+	title.add_theme_font_size_override("font_size", 16)
+	title.text = "Edge"
+	_inspector_box.add_child(title)
+	_inspector_box.add_child(_make_label("From: %s" % e.node_a_id))
+	_inspector_box.add_child(_make_label("To:   %s" % e.node_b_id))
+
+	var curve_cb := CheckBox.new()
+	curve_cb.text = "Curve (bezier)"
+	curve_cb.button_pressed = e.is_bezier
+	curve_cb.toggled.connect(func(on: bool):
+		_set_edge_curve(idx, on))
+	_inspector_box.add_child(curve_cb)
+
+	if e.is_bezier:
+		_inspector_box.add_child(_make_label("Drag the yellow handle on the curve to reshape, or:"))
+		for cp_idx in e.control_points.size():
+			var cp: Vector2 = e.control_points[cp_idx]
+			_inspector_box.add_child(_make_label("Control %d:" % cp_idx))
+			# SpinBox edits update data + canvas in place; the inspector
+			# itself is NOT refreshed (that would destroy the SpinBox the
+			# user is currently editing). Per-edit undo is intentionally
+			# skipped to match the node X/Y inspector pattern.
+			var cx := SpinBox.new()
+			cx.min_value = -100000
+			cx.max_value = 100000
+			cx.step = 1
+			cx.value = cp.x
+			cx.value_changed.connect(func(v: float, ci: int = cp_idx):
+				var ee: MapEdge = _state.map.edges[idx]
+				ee.control_points[ci] = Vector2(v, ee.control_points[ci].y)
+				_map_view.refresh_edges())
+			_inspector_box.add_child(cx)
+			var cy := SpinBox.new()
+			cy.min_value = -100000
+			cy.max_value = 100000
+			cy.step = 1
+			cy.value = cp.y
+			cy.value_changed.connect(func(v: float, ci: int = cp_idx):
+				var ee: MapEdge = _state.map.edges[idx]
+				ee.control_points[ci] = Vector2(ee.control_points[ci].x, v)
+				_map_view.refresh_edges())
+			_inspector_box.add_child(cy)
+
+	var del_btn := Button.new()
+	del_btn.text = "Delete edge (Del)"
+	del_btn.pressed.connect(_delete_selected_edge)
+	_inspector_box.add_child(del_btn)
+
+
+func _set_edge_curve(idx: int, on: bool) -> void:
+	if idx < 0 or idx >= _state.map.edges.size():
+		return
+	var e: MapEdge = _state.map.edges[idx]
+	var prev_is_bezier: bool = e.is_bezier
+	var prev_cps: PackedVector2Array = e.control_points.duplicate()
+	if on:
+		e.is_bezier = true
+		# Seed a single control point at the midpoint with a perpendicular
+		# offset so the curve is immediately visible. If control points
+		# already exist (e.g. user re-toggled), keep them.
+		if e.control_points.size() == 0:
+			var a := _state.map.find_node(e.node_a_id)
+			var b := _state.map.find_node(e.node_b_id)
+			if a != null and b != null:
+				var mid: Vector2 = (a.position + b.position) * 0.5
+				var dir: Vector2 = (b.position - a.position).normalized()
+				var perp: Vector2 = Vector2(-dir.y, dir.x)
+				var seg_len: float = a.position.distance_to(b.position)
+				e.control_points = PackedVector2Array([mid + perp * max(seg_len * 0.25, 80.0)])
+	else:
+		e.is_bezier = false
+		e.control_points = PackedVector2Array()
+	_map_view.refresh_edges()
+	_state.push_undo(
+		func(): _restore_edge_curve(idx, prev_is_bezier, prev_cps),
+		func(): _restore_edge_curve(idx, e.is_bezier, e.control_points.duplicate()))
+	_refresh_inspector()
+	_set_status("Curve %s for edge." % ("on" if on else "off"))
+
+
+func _restore_edge_curve(idx: int, is_bezier: bool, cps: PackedVector2Array) -> void:
+	if idx < 0 or idx >= _state.map.edges.size():
+		return
+	var e: MapEdge = _state.map.edges[idx]
+	e.is_bezier = is_bezier
+	e.control_points = cps.duplicate()
+	_map_view.refresh_edges()
+	if _state.selected_edge_index == idx:
+		_refresh_inspector()
+
+
+func _delete_selected_edge() -> void:
+	var idx: int = _state.selected_edge_index
+	if idx < 0 or idx >= _state.map.edges.size():
+		return
+	var e: MapEdge = _state.map.edges[idx]
+	# Snapshot for undo. MapEdge is a Resource, but the editor only mutates
+	# is_bezier / control_points + endpoints; a shallow ref is fine here
+	# because nothing else holds onto the same instance.
+	var copy := e
+	_state.map.edges.remove_at(idx)
+	_state.selected_edge_index = -1
+	_map_view.set_selected_edge(-1)
+	_map_view.refresh_edges()
+	_state.push_undo(
+		func(): _undo_delete_edge(copy, idx),
+		func():
+			_state.map.edges.remove_at(idx)
+			_map_view.refresh_edges())
+	_refresh_inspector()
+	_set_status("Deleted edge.")
+
+
+func _undo_delete_edge(e: MapEdge, idx: int) -> void:
+	# Reinsert at the same index so subsequent undos that reference indices
+	# stay consistent.
+	var clamped: int = clamp(idx, 0, _state.map.edges.size())
+	_state.map.edges.insert(clamped, e)
+	_map_view.refresh_edges()
+
+
+func _delete_selected_node() -> void:
+	var node_id := _state.selected_node_id
+	if node_id == "":
+		return
+	var n := _state.map.find_node(node_id)
+	if n == null:
+		return
+	var copy := n.duplicate_node()
+	var incident: Array = []
+	for e in _state.map.edges:
+		if e.has_node_id(node_id):
+			incident.append(e)
+	_map_view.remove_node(node_id)
+	_state.selected_node_id = ""
+	_state.push_undo(
+		func(): _undo_delete_node(copy, incident),
+		func(): _map_view.remove_node(node_id))
+	_refresh_inspector()
+	_set_status("Deleted node %s." % node_id)
 
 
 func _undo_delete_node(n: MapNode, incident: Array) -> void:
@@ -327,51 +538,30 @@ func _on_new() -> void:
 	_set_status("New map.")
 
 
-func _on_save() -> void:
-	if _current_path == "":
-		_on_save_as()
-		return
-	var err := MapIO.save_resource(_state.map, _current_path)
-	if err == OK:
-		_set_status("Saved %s" % _current_path)
-	else:
-		_set_status("Save failed (err %d)" % err)
-
-
-func _on_save_as() -> void:
-	var dlg := FileDialog.new()
-	dlg.file_mode = FileDialog.FILE_MODE_SAVE_FILE
-	dlg.access = FileDialog.ACCESS_RESOURCES
-	dlg.add_filter("*.tres ; Map resource")
-	dlg.current_dir = DEFAULT_MAPS_DIR
-	dlg.current_file = (_state.map.key if _state.map.key != "" else "untitled") + ".tres"
-	dlg.file_selected.connect(func(path: String):
-		var err := MapIO.save_resource(_state.map, path)
-		if err == OK:
-			_current_path = path
-			_set_status("Saved %s" % path)
-			_refresh_inspector()
-		else:
-			_set_status("Save failed (err %d)" % err)
-		dlg.queue_free())
-	add_child(dlg)
-	dlg.popup_centered_ratio(0.7)
-
-
 func _on_open() -> void:
 	var dlg := FileDialog.new()
 	dlg.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	dlg.access = FileDialog.ACCESS_RESOURCES
+	# ACCESS_FILESYSTEM (not RESOURCES) so the dialog can browse outside the
+	# project too — useful when pulling in a JSON map a teammate emailed you.
+	# Default still points at res://data/maps/, where the canonical maps live.
+	dlg.access = FileDialog.ACCESS_FILESYSTEM
+	dlg.add_filter("*.json,*.tres ; Map (JSON or .tres)")
+	dlg.add_filter("*.json ; Map JSON")
 	dlg.add_filter("*.tres ; Map resource")
-	dlg.current_dir = DEFAULT_MAPS_DIR
+	dlg.current_dir = ProjectSettings.globalize_path(DEFAULT_MAPS_DIR)
 	dlg.file_selected.connect(func(path: String):
-		var m := MapIO.load_resource(path)
+		var m: GameMap = null
+		if path.to_lower().ends_with(".json"):
+			m = MapIO.load_json(path)
+		else:
+			m = MapIO.load_resource(path)
 		if m == null:
 			_set_status("Load failed: %s" % path)
 		else:
 			_state = EditorState.new(m)
 			_current_path = path
 			_map_view.set_map(_state.map)
+			_map_view.fit_view_to_map()
 			_refresh_inspector()
 			_set_status("Loaded %s" % path)
 		dlg.queue_free())
@@ -379,38 +569,22 @@ func _on_open() -> void:
 	dlg.popup_centered_ratio(0.7)
 
 
-func _on_export_json() -> void:
+func _on_save() -> void:
 	var dlg := FileDialog.new()
 	dlg.file_mode = FileDialog.FILE_MODE_SAVE_FILE
-	dlg.access = FileDialog.ACCESS_USERDATA
+	# ACCESS_FILESYSTEM (not ACCESS_USERDATA) so the user can write anywhere
+	# on disk — including res://data/maps/, where the lobby loads maps from
+	# at startup. Default to data/maps/ to make the canonical path one click.
+	dlg.access = FileDialog.ACCESS_FILESYSTEM
 	dlg.add_filter("*.json ; Map JSON")
+	dlg.current_dir = ProjectSettings.globalize_path(DEFAULT_MAPS_DIR)
 	dlg.current_file = (_state.map.key if _state.map.key != "" else "untitled") + ".json"
 	dlg.file_selected.connect(func(path: String):
 		var err := MapIO.save_json(_state.map, path)
 		if err == OK:
-			_set_status("Exported JSON to %s" % path)
+			_set_status("Saved %s" % path)
 		else:
-			_set_status("Export failed (err %d)" % err)
-		dlg.queue_free())
-	add_child(dlg)
-	dlg.popup_centered_ratio(0.7)
-
-
-func _on_import_json() -> void:
-	var dlg := FileDialog.new()
-	dlg.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	dlg.access = FileDialog.ACCESS_USERDATA
-	dlg.add_filter("*.json ; Map JSON")
-	dlg.file_selected.connect(func(path: String):
-		var m := MapIO.load_json(path)
-		if m == null:
-			_set_status("Import failed: %s" % path)
-		else:
-			_state = EditorState.new(m)
-			_current_path = ""
-			_map_view.set_map(_state.map)
-			_refresh_inspector()
-			_set_status("Imported %s" % path)
+			_set_status("Save failed (err %d)" % err)
 		dlg.queue_free())
 	add_child(dlg)
 	dlg.popup_centered_ratio(0.7)
