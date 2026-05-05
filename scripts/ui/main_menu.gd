@@ -1,6 +1,6 @@
 class_name MainMenu extends Control
 
-const SAMPLE_MAP_PATH := "res://data/maps/sample_hex.json"
+const SAMPLE_MAP_PATH := "res://data/maps/map_01.json"
 
 @onready var _online_btn: Button = $Center/VBox/OnlineBtn
 @onready var _quick_btn: Button = $Center/VBox/QuickBtn
