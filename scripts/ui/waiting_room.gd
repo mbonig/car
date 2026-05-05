@@ -32,6 +32,7 @@ func _ready() -> void:
 	ClientNet.voice_frame_signal.connect(_on_voice_frame)
 	ClientNet.report_ack_signal.connect(_on_report_ack)
 	ClientNet.warm_status_signal.connect(_on_warm_status)
+	ClientNet.connection_state_changed.connect(_on_connection_state)
 	# Pull cached state if it's already arrived.
 	if ClientNet.games.has(game_id):
 		_game = ClientNet.games[game_id]
@@ -74,14 +75,18 @@ func _refresh() -> void:
 		_list.add_child(row)
 	_balance.text = Const.balance_hint(_players.size())
 	# Only the creator can start / add bots; start additionally gates on the
-	# warm game server being reserved and ready.
+	# warm game server being reserved and ready, and on the client still
+	# being connected to the lobby (so a dropped link doesn't let the
+	# creator fire a start RPC into the void).
 	var is_creator: bool = (Username.username == _game.get("creator", ""))
 	_add_bot_btn.disabled = not is_creator
-	_start_btn.disabled = (not is_creator) or (_players.size() < Const.MIN_PLAYERS) or (_warm_state != "ready")
+	_start_btn.disabled = (not is_creator) or (_players.size() < Const.MIN_PLAYERS) or (_warm_state != "ready") or (not ClientNet.connected)
 	# Surface the connection status when the server isn't ready yet. The
 	# label is otherwise used for error/report acks, so only overwrite while
 	# we're actively waiting on a server.
-	if _warm_state != "ready":
+	if not ClientNet.connected:
+		_status.text = "Disconnected from server."
+	elif _warm_state != "ready":
 		_status.text = _warm_message
 	# If status flipped to setup/playing, transition to GameBoard.
 	var status: String = _game.get("status", "")
@@ -94,6 +99,11 @@ func _on_warm_status(g_id: String, state: String, message: String) -> void:
 		return
 	_warm_state = state
 	_warm_message = message
+	_refresh()
+
+
+func _on_connection_state(_state: String) -> void:
+	# Re-evaluate button gating whenever the lobby link flips state.
 	_refresh()
 
 
