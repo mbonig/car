@@ -564,7 +564,7 @@ func _err(peer_id: int, code: String, message: String) -> void:
 func _generate_game_id() -> String:
 	const HEX = "0123456789abcdef"
 	var s := ""
-	for i in 8:
+	for i in 4:
 		s += HEX[randi() % 16]
 	return s
 

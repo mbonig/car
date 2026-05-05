@@ -4,6 +4,8 @@ class_name Lobby extends Control
 ## said hello. Refreshes the games list periodically.
 
 @onready var _list: VBoxContainer = $Panel/Margin/VBox/GamesList
+@onready var _code_input: LineEdit = $Panel/Margin/VBox/JoinByCode/CodeInput
+@onready var _join_code_btn: Button = $Panel/Margin/VBox/JoinByCode/JoinByCodeBtn
 @onready var _create_btn: Button = $Panel/Margin/VBox/Bottom/CreateBtn
 @onready var _refresh_btn: Button = $Panel/Margin/VBox/Bottom/RefreshBtn
 @onready var _back_btn: Button = $Panel/Margin/VBox/Bottom/BackBtn
@@ -17,6 +19,8 @@ func _ready() -> void:
 	_create_btn.pressed.connect(_on_create_pressed)
 	_refresh_btn.pressed.connect(_on_refresh)
 	_back_btn.pressed.connect(_on_back)
+	_join_code_btn.pressed.connect(_on_join_by_code)
+	_code_input.text_submitted.connect(func(_t): _on_join_by_code())
 	ClientNet.games_listed.connect(_on_games_listed)
 	ClientNet.game_created_signal.connect(_on_game_created)
 	ClientNet.error_received.connect(_on_error)
@@ -64,6 +68,14 @@ func _on_join(game_id: String) -> void:
 	_status.text = "Joining %s..." % game_id
 	ClientNet.send_join_game(game_id)
 	_go_to_waiting_room(game_id)
+
+
+func _on_join_by_code() -> void:
+	var code: String = _code_input.text.strip_edges().to_lower()
+	if code == "":
+		_status.text = "Enter an invite code."
+		return
+	_on_join(code)
 
 
 func _on_create_pressed() -> void:

@@ -20,7 +20,7 @@ var _warm_message: String = "Connecting to game server..."
 
 
 func _ready() -> void:
-	_title.text = "Waiting Room — %s" % game_id
+	_title.text = "Waiting Room — invite code: %s" % game_id
 	_add_bot_btn.pressed.connect(_on_add_bot)
 	_start_btn.pressed.connect(_on_start)
 	_leave_btn.pressed.connect(_on_leave)

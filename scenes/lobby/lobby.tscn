@@ -46,6 +46,24 @@ layout_mode = 2
 size_flags_vertical = 3
 theme_override_constants/separation = 4
 
+[node name="JoinByCode" type="HBoxContainer" parent="Panel/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="CodeLabel" type="Label" parent="Panel/Margin/VBox/JoinByCode"]
+layout_mode = 2
+text = "Invite code:"
+
+[node name="CodeInput" type="LineEdit" parent="Panel/Margin/VBox/JoinByCode"]
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "4-character invite code"
+max_length = 8
+
+[node name="JoinByCodeBtn" type="Button" parent="Panel/Margin/VBox/JoinByCode"]
+layout_mode = 2
+text = "Join"
+
 [node name="Bottom" type="HBoxContainer" parent="Panel/Margin/VBox"]
 layout_mode = 2
 theme_override_constants/separation = 8

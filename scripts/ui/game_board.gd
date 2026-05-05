@@ -118,6 +118,7 @@ func _on_net_game_updated(g_id: String, data: Dictionary) -> void:
 		_net_map.nodes = _net_game.nodes
 		_net_map.edges = _net_game.edges
 		_map_view.set_map(_net_map)
+		_map_view.fit_view_to_map()
 	_render_networked()
 	if _net_game.status == Const.STATUS_FINISHED:
 		_winner_overlay.show_winner(_net_game.winner)
@@ -253,6 +254,7 @@ func start_hotseat(g: GameRecord, p_list: Array, m: GameMap) -> void:
 	_local_game.move_resolved.connect(_on_move_resolved)
 	_local_game.game_finished.connect(_on_game_finished)
 	_map_view.set_map(m)
+	_map_view.fit_view_to_map()
 	_viewer = g.current_turn
 	_render_for_viewer()
 

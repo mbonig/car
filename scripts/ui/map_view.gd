@@ -192,3 +192,32 @@ func center_on(world_pos: Vector2) -> void:
 
 func get_camera() -> Camera2D:
 	return _camera
+
+
+# Sets the camera zoom + position so the entire map fits the current viewport,
+# with a small margin. Clamped by min_zoom/max_zoom. No-op if the map has no
+# nodes or the viewport hasn't been sized yet (deferred to next frame).
+func fit_view_to_map(padding: float = 1.1) -> void:
+	if _map == null or _map.nodes.is_empty() or _camera == null:
+		return
+	var vp: Vector2 = get_viewport_rect().size
+	if vp.x <= 0.0 or vp.y <= 0.0:
+		call_deferred("fit_view_to_map", padding)
+		return
+	var min_p: Vector2 = _map.nodes[0].position
+	var max_p: Vector2 = min_p
+	for n in _map.nodes:
+		var p: Vector2 = n.position
+		min_p.x = min(min_p.x, p.x)
+		min_p.y = min(min_p.y, p.y)
+		max_p.x = max(max_p.x, p.x)
+		max_p.y = max(max_p.y, p.y)
+	var span: Vector2 = max_p - min_p
+	if span.x <= 0.0:
+		span.x = 1.0
+	if span.y <= 0.0:
+		span.y = 1.0
+	var z: float = min(vp.x / (span.x * padding), vp.y / (span.y * padding))
+	z = clamp(z, min_zoom, max_zoom)
+	_camera.zoom = Vector2(z, z)
+	_camera.position = (min_p + max_p) * 0.5
