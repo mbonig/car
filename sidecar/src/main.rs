@@ -8,7 +8,6 @@
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -36,18 +35,20 @@ use tokio::time::{sleep, Instant};
 use tracing::{info, warn};
 
 const TAG_ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
-const WARM_POOL_TARGET: usize = 1;
-const WARM_SLOT_TTL_SECS: i64 = 30 * 60;
-const REFILLER_INTERVAL_SECS: u64 = 10;
+// Reservations created by an opened-but-never-started waiting room get
+// evicted by the sweeper after this long. Tunable; 30 min is generous.
+const RESERVATION_TTL_SECS: i64 = 30 * 60;
 const SWEEPER_INTERVAL_SECS: u64 = 60;
-const RESERVE_GRACE_SECS: u64 = 5;
 // A game match has a hard cap. If a game task is still RUNNING this long
 // after assignment, the sweeper force-stops it and tears down the
 // listener/TG. 90 minutes is well past any reasonable Cops & Robbers match.
 const MAX_GAME_DURATION_SECS: i64 = 90 * 60;
 
+// A provisioned game-task slot. Created on /reserve-slot, held in the
+// reservations map until /assign-reserved pushes the Assignment, then
+// tracked in the assigned map until the game ends.
 #[derive(Clone, Serialize)]
-struct WarmSlot {
+struct GameSlot {
     slot_id: String,
     task_arn: String,
     task_ip: String,
@@ -58,12 +59,12 @@ struct WarmSlot {
 }
 
 // Tracks a game task that has been assigned (the lobby pushed an Assignment
-// to a warm slot's sidecar). Used by the sweeper to force-stop runaway
-// games and to free AWS resources promptly when a game ends.
+// to the slot's sidecar). Used by the sweeper to force-stop runaway games
+// and to free AWS resources promptly when a game ends.
 #[derive(Clone, Serialize)]
 struct AssignedTask {
     game_id: String,
-    slot: WarmSlot,
+    slot: GameSlot,
     assigned_at: i64,
 }
 
@@ -86,10 +87,8 @@ struct AppState {
     ddb: DdbClient,
     http: reqwest::Client,
     // Lobby-only.
-    warm_pool: Arc<Mutex<Vec<WarmSlot>>>,
-    reservations: Arc<Mutex<HashMap<String, WarmSlot>>>,
+    reservations: Arc<Mutex<HashMap<String, GameSlot>>>,
     assigned: Arc<Mutex<HashMap<String, AssignedTask>>>,
-    pool_inflight: Arc<AtomicUsize>,
     // Game-only.
     assignment: Arc<Mutex<Option<Assignment>>>,
 }
@@ -151,17 +150,7 @@ struct Assignment {
 struct ReserveResponse {
     ok: bool,
     ready: bool,
-    slot: WarmSlot,
-}
-
-#[derive(Serialize)]
-struct WarmPoolStatusResponse {
-    pool_size: usize,
-    reservations: usize,
-    assigned: usize,
-    inflight: usize,
-    slots: Vec<WarmSlot>,
-    assigned_games: Vec<AssignedTask>,
+    slot: GameSlot,
 }
 
 #[derive(Deserialize)]
@@ -302,17 +291,15 @@ async fn main() -> anyhow::Result<()> {
             .timeout(Duration::from_secs(10))
             .build()
             .expect("reqwest client"),
-        warm_pool: Arc::new(Mutex::new(Vec::new())),
         reservations: Arc::new(Mutex::new(HashMap::new())),
         assigned: Arc::new(Mutex::new(HashMap::new())),
-        pool_inflight: Arc::new(AtomicUsize::new(0)),
         assignment: Arc::new(Mutex::new(None)),
     });
 
     if mode == "lobby" {
-        // Background tasks keep the warm pool topped up and prune dead slots.
-        tokio::spawn(warm_pool_refiller(state.clone()));
-        tokio::spawn(warm_pool_sweeper(state.clone()));
+        // Sweeper prunes abandoned reservations and reconciles assigned
+        // tasks (clean teardown when a game ends, force-stop runaways).
+        tokio::spawn(sweeper_loop(state.clone()));
 
         let app = Router::new()
             .route("/healthz", get(healthz))
@@ -320,7 +307,6 @@ async fn main() -> anyhow::Result<()> {
             .route("/reserve-slot", post(reserve_slot))
             .route("/release-slot", post(release_slot))
             .route("/assign-reserved", post(assign_reserved))
-            .route("/warm-pool", get(warm_pool_status))
             .route("/reconcile", post(reconcile))
             .route("/fetch-replay", post(fetch_replay))
             .route("/report", post(submit_report))
@@ -408,17 +394,16 @@ fn require_game(s: &AppState) -> Result<(), AppError> {
     Ok(())
 }
 
-// Legacy slow path: provision a warm task and immediately push the
-// assignment. Used as a fallback when the warm pool is empty *and* the
-// reservation API was bypassed (or as the final retry when /assign-reserved
-// fails). Same contract as before so old clients keep working.
+// Legacy direct-provision endpoint: spin up a fresh game task and immediately
+// push the assignment. Kept as a slow-path retry from the lobby; the normal
+// path is /reserve-slot at create-game time + /assign-reserved at start.
 async fn provision_game(
     State(s): State<Arc<AppState>>,
     Json(req): Json<ProvisionRequest>,
 ) -> Result<Json<ProvisionResponse>, AppError> {
     require_lobby(&s)?;
-    info!(game = %req.game_id, peers = req.expected_peers.len(), "provision_game (slow path)");
-    let slot = provision_warm_task(&s).await?;
+    info!(game = %req.game_id, peers = req.expected_peers.len(), "provision_game (direct)");
+    let slot = provision_game_task(&s).await?;
     let assignment = Assignment {
         game_id: req.game_id.clone(),
         game_name: req.game_name.clone(),
@@ -442,11 +427,10 @@ async fn provision_game(
     }))
 }
 
-// Reserve a warm slot for a specific game_id (called when a creator opens a
-// waiting room). Pops from the pool; if empty, waits briefly for the
-// refiller, then synchronously provisions one as a fallback. The slot is NOT
-// assigned yet — that happens at /assign-reserved when the creator clicks
-// start. Triggers a refill so the pool stays at WARM_POOL_TARGET.
+// Reserve a fresh game task for a specific game_id (called when a creator
+// opens a waiting room). Provisions the ECS task + NLB listener/TG inline
+// and stores the slot under the game_id. The slot is NOT assigned yet —
+// that happens at /assign-reserved when the creator clicks start.
 async fn reserve_slot(
     State(s): State<Arc<AppState>>,
     Json(req): Json<ReserveRequest>,
@@ -466,26 +450,13 @@ async fn reserve_slot(
         }
     }
 
-    // Try the pool first; if empty, wait briefly for the refiller, else
-    // provision inline.
-    let slot = match try_pop_warm_slot(&s) {
-        Some(slot) => slot,
-        None => match wait_for_pool_slot(&s, Duration::from_secs(RESERVE_GRACE_SECS)).await {
-            Some(slot) => slot,
-            None => {
-                info!(game = %req.game_id, "pool empty after grace, provisioning inline");
-                provision_warm_task(&s).await?
-            }
-        },
-    };
+    let slot = provision_game_task(&s).await?;
 
     s.reservations
         .lock()
         .unwrap()
         .insert(req.game_id.clone(), slot.clone());
-    info!(game = %req.game_id, slot = %slot.slot_id, "warm slot reserved");
-    // Pool just dropped — kick refill.
-    tokio::spawn(refill_once(s.clone()));
+    info!(game = %req.game_id, slot = %slot.slot_id, "slot reserved");
 
     Ok(Json(ReserveResponse {
         ok: true,
@@ -495,9 +466,7 @@ async fn reserve_slot(
 }
 
 // Release a previously reserved slot (waiting room canceled before start).
-// Stops the task and tears down its NLB resources — we don't recycle a
-// reserved slot back to the pool because the warm Godot may have started
-// receiving an /assign push and partially mutated state.
+// Stops the task and tears down its NLB resources.
 async fn release_slot(
     State(s): State<Arc<AppState>>,
     Json(req): Json<ReleaseRequest>,
@@ -509,13 +478,12 @@ async fn release_slot(
     };
     info!(game = %req.game_id, slot = %slot.slot_id, "releasing reserved slot");
     teardown_slot(&s, &slot).await;
-    tokio::spawn(refill_once(s.clone()));
     Ok(Json(serde_json::json!({ "ok": true, "released": true })))
 }
 
-// Click-start endpoint: push the Assignment to the warm task that was
-// reserved for this game_id. Returns the same shape as /provision-game so
-// the lobby Godot's existing handoff code is unchanged.
+// Click-start endpoint: push the Assignment to the task that was reserved
+// for this game_id at create-game time. Returns the same shape as
+// /provision-game so the lobby Godot's existing handoff code is unchanged.
 async fn assign_reserved(
     State(s): State<Arc<AppState>>,
     Json(req): Json<ProvisionRequest>,
@@ -562,25 +530,6 @@ async fn assign_reserved(
         task_arn: slot.task_arn,
         listener_arn: slot.listener_arn,
         tg_arn: slot.tg_arn,
-    }))
-}
-
-async fn warm_pool_status(
-    State(s): State<Arc<AppState>>,
-) -> Result<Json<WarmPoolStatusResponse>, AppError> {
-    require_lobby(&s)?;
-    let slots: Vec<WarmSlot> = s.warm_pool.lock().unwrap().clone();
-    let reservations = s.reservations.lock().unwrap().len();
-    let assigned_games: Vec<AssignedTask> =
-        s.assigned.lock().unwrap().values().cloned().collect();
-    let inflight = s.pool_inflight.load(Ordering::SeqCst);
-    Ok(Json(WarmPoolStatusResponse {
-        pool_size: slots.len(),
-        reservations,
-        assigned: assigned_games.len(),
-        inflight,
-        slots,
-        assigned_games,
     }))
 }
 
@@ -1168,7 +1117,7 @@ async fn safe_stop_task(s: &AppState, cluster: &str, task_arn: &str, reason: &st
 }
 
 // ---------------------------------------------------------------------------
-// Warm pool internals
+// Game-task provisioning
 // ---------------------------------------------------------------------------
 
 fn now_unix() -> i64 {
@@ -1183,27 +1132,13 @@ fn random_slot_id() -> String {
     let tail: String = (0..8)
         .map(|_| TAG_ALPHABET[rng.gen_range(0..TAG_ALPHABET.len())] as char)
         .collect();
-    format!("warm-{}", tail)
+    format!("slot-{}", tail)
 }
 
-fn try_pop_warm_slot(s: &AppState) -> Option<WarmSlot> {
-    s.warm_pool.lock().unwrap().pop()
-}
-
-async fn wait_for_pool_slot(s: &AppState, timeout: Duration) -> Option<WarmSlot> {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if let Some(slot) = try_pop_warm_slot(s) {
-            return Some(slot);
-        }
-        sleep(Duration::from_millis(250)).await;
-    }
-    None
-}
-
-// Build the same NLB + ECS chain as the legacy provision_game, but with
-// no game-specific env. Returns a healthy WarmSlot.
-async fn provision_warm_task(s: &AppState) -> Result<WarmSlot, AppError> {
+// Spin up a game-mode ECS task with no game-specific env, plus the NLB
+// listener+TG it'll be reached through. The task waits in its sidecar's
+// /assignment poll loop until /assign-reserved pushes the Assignment.
+async fn provision_game_task(s: &AppState) -> Result<GameSlot, AppError> {
     if s.nlb_arn.is_empty() {
         return Err(AppError::server("COPS_NLB_ARN not set"));
     }
@@ -1224,7 +1159,7 @@ async fn provision_warm_task(s: &AppState) -> Result<WarmSlot, AppError> {
         .map_err(|_| AppError::server("COPS_VPC_ID not set"))?;
 
     let slot_id = random_slot_id();
-    info!(slot = %slot_id, "provisioning warm task");
+    info!(slot = %slot_id, "provisioning game task");
 
     let listener_port = pick_listener_port(s).await?;
 
@@ -1426,7 +1361,7 @@ async fn provision_warm_task(s: &AppState) -> Result<WarmSlot, AppError> {
         warn!(slot = %slot_id, "health check timed out; returning anyway");
     }
 
-    let slot = WarmSlot {
+    let slot = GameSlot {
         slot_id,
         task_arn,
         task_ip,
@@ -1435,15 +1370,15 @@ async fn provision_warm_task(s: &AppState) -> Result<WarmSlot, AppError> {
         tg_arn,
         created_at: now_unix(),
     };
-    info!(slot = %slot.slot_id, task = %slot.task_arn, ip = %slot.task_ip, port = slot.listener_port, "warm slot ready");
+    info!(slot = %slot.slot_id, task = %slot.task_arn, ip = %slot.task_ip, port = slot.listener_port, "game slot ready");
     Ok(slot)
 }
 
-// Push the Assignment to a warm task's sidecar via the cross-task control
+// Push the Assignment to a game task's sidecar via the cross-task control
 // port. Idempotent on the receiving side (same game_id is a no-op).
 async fn assign_to_slot(
     s: &AppState,
-    slot: &WarmSlot,
+    slot: &GameSlot,
     assignment: &Assignment,
 ) -> Result<(), AppError> {
     let url = format!("http://{}:{}/assign", slot.task_ip, s.control_port);
@@ -1466,50 +1401,20 @@ async fn assign_to_slot(
     Ok(())
 }
 
-// Best-effort full cleanup of a warm slot: stop the ECS task, then delete
-// the listener + target group. Used when releasing a reservation or when
+// Best-effort full cleanup of a slot: stop the ECS task, then delete the
+// listener + target group. Used when releasing a reservation or when
 // /assign push fails.
-async fn teardown_slot(s: &AppState, slot: &WarmSlot) {
-    safe_stop_task(s, &s.cluster, &slot.task_arn, "warm slot teardown").await;
+async fn teardown_slot(s: &AppState, slot: &GameSlot) {
+    safe_stop_task(s, &s.cluster, &slot.task_arn, "slot teardown").await;
     safe_delete_listener(s, &slot.listener_arn).await;
     safe_delete_tg(s, &slot.tg_arn).await;
 }
 
-// One-shot refill: if pool + reservations + inflight is below target, kick
-// off a single warm task provision. Spawned from reserve_slot/release_slot
-// and from the periodic refiller.
-async fn refill_once(s: Arc<AppState>) {
-    let need = {
-        let pool_len = s.warm_pool.lock().unwrap().len();
-        let res_len = s.reservations.lock().unwrap().len();
-        let inflight = s.pool_inflight.load(Ordering::SeqCst);
-        WARM_POOL_TARGET.saturating_sub(pool_len + res_len + inflight)
-    };
-    if need == 0 {
-        return;
-    }
-    s.pool_inflight.fetch_add(1, Ordering::SeqCst);
-    let outcome = provision_warm_task(&s).await;
-    s.pool_inflight.fetch_sub(1, Ordering::SeqCst);
-    match outcome {
-        Ok(slot) => s.warm_pool.lock().unwrap().push(slot),
-        Err(e) => warn!(error = %e.detail, "warm pool refill failed"),
-    }
-}
-
-async fn warm_pool_refiller(s: Arc<AppState>) {
-    // Initial settle so AWS clients are warm and any /reconcile from a
-    // prior lobby has a chance to clear orphans.
-    sleep(Duration::from_secs(5)).await;
-    loop {
-        refill_once(s.clone()).await;
-        sleep(Duration::from_secs(REFILLER_INTERVAL_SECS)).await;
-    }
-}
-
-// Periodically prune dead/stale slots: tasks that ECS reports STOPPED and
-// any slot older than WARM_SLOT_TTL_SECS. Refiller replaces them.
-async fn warm_pool_sweeper(s: Arc<AppState>) {
+// Periodically reconcile slot state: evict reservations whose underlying
+// task died or that have aged past the TTL (creator opened a room and
+// walked away); clean up assigned-task tracking when a game ends; force-
+// stop runaway games past MAX_GAME_DURATION.
+async fn sweeper_loop(s: Arc<AppState>) {
     sleep(Duration::from_secs(SWEEPER_INTERVAL_SECS)).await;
     loop {
         sweep_once(&s).await;
@@ -1521,9 +1426,7 @@ async fn sweep_once(s: &AppState) {
     if s.cluster.is_empty() {
         return;
     }
-    // Snapshot the three lifecycle stages we track.
-    let pool: Vec<WarmSlot> = s.warm_pool.lock().unwrap().clone();
-    let reservations: Vec<(String, WarmSlot)> = s
+    let reservations: Vec<(String, GameSlot)> = s
         .reservations
         .lock()
         .unwrap()
@@ -1532,26 +1435,6 @@ async fn sweep_once(s: &AppState) {
         .collect();
     let assigned: Vec<AssignedTask> = s.assigned.lock().unwrap().values().cloned().collect();
     let now = now_unix();
-
-    // Check pool slots.
-    for slot in &pool {
-        let dead = slot_is_dead(s, slot, now).await;
-        if !dead {
-            continue;
-        }
-        // Remove by slot_id (only if still present — could have been popped).
-        let removed = {
-            let mut guard = s.warm_pool.lock().unwrap();
-            guard
-                .iter()
-                .position(|x| x.slot_id == slot.slot_id)
-                .map(|idx| guard.remove(idx))
-        };
-        if let Some(removed) = removed {
-            info!(slot = %removed.slot_id, "sweeper evicting pool slot");
-            teardown_slot(s, &removed).await;
-        }
-    }
 
     for (game_id, slot) in &reservations {
         let dead = slot_is_dead(s, slot, now).await;
@@ -1631,8 +1514,8 @@ async fn describe_task_status(s: &AppState, task_arn: &str) -> TaskStatus {
     }
 }
 
-async fn slot_is_dead(s: &AppState, slot: &WarmSlot, now: i64) -> bool {
-    if now - slot.created_at > WARM_SLOT_TTL_SECS {
+async fn slot_is_dead(s: &AppState, slot: &GameSlot, now: i64) -> bool {
+    if now - slot.created_at > RESERVATION_TTL_SECS {
         return true;
     }
     match s

@@ -21,6 +21,20 @@ func setup(player_name: String, color: Color) -> void:
 	queue_redraw()
 
 
+func _process(_delta: float) -> void:
+	# Counter-scale by the active camera's zoom so the pointer stays a constant
+	# on-screen size regardless of how far the player has zoomed in/out.
+	var cam := get_viewport().get_camera_2d()
+	if cam == null:
+		return
+	var z: float = cam.zoom.x
+	if z <= 0.0:
+		return
+	var s: float = 1.0 / z
+	if not is_equal_approx(scale.x, s):
+		scale = Vector2(s, s)
+
+
 func _draw() -> void:
 	var tip := Vector2.ZERO
 	var right := Vector2(ARROW_WIDTH, ARROW_LEN * 0.75)

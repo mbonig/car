@@ -21,6 +21,8 @@ const EdgeViewScene := preload("res://scenes/game/edge_view.tscn")
 @export var max_zoom: float = 3.0
 @export var allow_canvas_click: bool = false
 
+const _DRAG_THRESHOLD: float = 4.0
+
 var _map: GameMap = null
 var _camera: Camera2D
 var _edges_root: Node2D
@@ -28,8 +30,9 @@ var _nodes_root: Node2D
 var _pieces_root: Node2D
 var _node_views: Dictionary = {} # node_id -> NodeView
 var _edge_views: Array = []
+var _mouse_down: bool = false
 var _panning: bool = false
-var _last_mouse: Vector2
+var _press_pos: Vector2
 
 
 func _ready() -> void:
@@ -152,18 +155,29 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			_zoom_at(mb.position, 1.0 / 1.1)
 			get_viewport().set_input_as_handled()
-		elif mb.button_index == MOUSE_BUTTON_MIDDLE:
-			_panning = mb.pressed
-			_last_mouse = mb.position
+		elif mb.button_index == MOUSE_BUTTON_LEFT:
+			# Left-press on empty canvas (NodeView consumes the press when over a
+			# node) starts a potential drag-to-pan; if the mouse moves past the
+			# threshold before release, we pan, otherwise we treat it as a click.
+			if mb.pressed:
+				_mouse_down = true
+				_panning = false
+				_press_pos = mb.position
+			else:
+				var was_panning := _panning
+				_mouse_down = false
+				_panning = false
+				if not was_panning and allow_canvas_click:
+					canvas_clicked.emit(_camera.get_global_mouse_position())
+				if was_panning:
+					get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion and _mouse_down:
+		var mm := event as InputEventMouseMotion
+		if not _panning and mm.position.distance_to(_press_pos) >= _DRAG_THRESHOLD:
+			_panning = true
+		if _panning:
+			_camera.position -= mm.relative / _camera.zoom.x
 			get_viewport().set_input_as_handled()
-		elif mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed and allow_canvas_click:
-			# Only fire canvas_clicked if the mouse is not over a node (NodeView's
-			# Area2D will consume the click first via _on_node_clicked).
-			var world := _camera.get_global_mouse_position()
-			canvas_clicked.emit(world)
-	elif event is InputEventMouseMotion and _panning:
-		var motion := (event as InputEventMouseMotion).relative
-		_camera.position -= motion / _camera.zoom.x
 
 
 func _zoom_at(_screen_pos: Vector2, factor: float) -> void:

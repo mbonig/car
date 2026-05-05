@@ -455,12 +455,11 @@ func _start_game_via_sidecar(sg: ServerGame, map_key: String) -> void:
 
 	var notify_peers: Array = sg.connected_peers.duplicate()
 	print("[Lobby] starting game_id=%s humans=%d bots=%d" % [game_id, expected_peers.size(), bot_names.size()])
-	# Fast path: push the assignment to the warm slot we reserved at
-	# create-game time.
+	# Push the assignment to the task reserved at create-game time.
 	var result: Dictionary = await SidecarClient.post_json(self, "/assign-reserved", payload, 15.0)
 	if not result.get("ok", false) or typeof(result.get("body")) != TYPE_DICTIONARY:
-		# Slow-path fallback: spin up a fresh task synchronously. Used when
-		# the reservation was lost (sidecar restart, sweeper TTL, etc.).
+		# Fallback: provision a fresh task synchronously. Used when the
+		# reservation was lost (sidecar restart, sweeper TTL, etc.).
 		push_warning("[Lobby] assign-reserved failed for %s: %s; falling back to /provision-game" % [game_id, str(result.get("error", "unknown"))])
 		_set_warm_status(game_id, "connecting", "Provisioning game server...")
 		result = await SidecarClient.post_json(self, "/provision-game", payload, 180.0)
@@ -497,12 +496,11 @@ func _start_game_via_sidecar(sg: ServerGame, map_key: String) -> void:
 	print("[Lobby] handed off game %s to %s:%d" % [game_id, host, port])
 
 
-# Warm-task pool helpers (lobby mode only).
+# Game-task reservation helpers (lobby mode only).
 #
-# A creator opening a waiting room reserves the next warm slot. The sidecar
-# either pops one from its in-memory pool or provisions a fresh task as a
-# fallback. The waiting room shows "connecting..." until the slot is ready,
-# at which point the start button enables.
+# A creator opening a waiting room asks the sidecar to provision a game
+# task immediately. The waiting room shows "connecting..." until the task
+# is healthy, at which point the start button enables.
 func _reserve_warm_slot(game_id: String) -> void:
 	var result: Dictionary = await SidecarClient.post_json(self, "/reserve-slot", {"game_id": game_id}, 180.0)
 	# The waiting room may have been disbanded while we waited; bail.
