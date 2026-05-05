@@ -1,10 +1,10 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: GitHub Actions OIDC deploy role for the cops stack. Apply this manually before the deploy workflow can run, then put the resulting RoleArn in the AWS_DEPLOY_ROLE_ARN repo secret.
+Description: GitHub Actions OIDC deploy role for the car-dev stack. Apply this manually before the deploy workflow can run, then put the resulting RoleArn in the AWS_DEPLOY_ROLE_ARN repo secret.
 
 # One-shot manual deploy:
 #
 #   aws cloudformation deploy \
-#     --stack-name cops-deploy-role \
+#     --stack-name car-dev-deploy-role \
 #     --template-file infra/deploy-role.cfn.yaml \
 #     --region us-east-1 \
 #     --capabilities CAPABILITY_NAMED_IAM
@@ -24,7 +24,7 @@ Parameters:
     Description: Repo name (no owner prefix).
   StackName:
     Type: String
-    Default: cops
+    Default: car-dev
     Description: Application CloudFormation stack name this role is allowed to deploy.
   OidcProviderArn:
     Type: String
@@ -123,8 +123,9 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             # CloudFormation calls these APIs as the deployer when applying the
-            # cops template (cloudformation.yaml). Each block matches a section
-            # of that template — keep in sync if new resource types are added.
+            # application template (cloudformation.yaml). Each block matches a
+            # section of that template — keep in sync if new resource types are
+            # added.
             Statement:
               # IAM (ExecutionRole, InstanceRole/Profile, LobbyTaskRole, GameTaskRole)
               - Effect: Allow

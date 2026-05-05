@@ -38,14 +38,14 @@ aws ecr create-repository --repository-name car --region us-east-1
 aws ecr create-repository --repository-name car-sidecar --region us-east-1
 ```
 
-GitHub Actions authenticates to AWS via OIDC against a `cops-deploy-role`
+GitHub Actions authenticates to AWS via OIDC against a `car-dev-deploy-role`
 created by `infra/deploy-role.cfn.yaml`. Apply that template once before the
 first deploy:
 
 ```sh
 # Skip OidcProviderArn if no GitHub OIDC provider exists in the account yet.
 aws cloudformation deploy \
-  --stack-name cops-deploy-role \
+  --stack-name car-dev-deploy-role \
   --template-file infra/deploy-role.cfn.yaml \
   --region us-east-1 \
   --capabilities CAPABILITY_NAMED_IAM \
@@ -58,8 +58,8 @@ aws cloudformation deploy \
 Grab the role ARN from the stack's `RoleArn` output and set it as the
 `AWS_DEPLOY_ROLE_ARN` repo secret on GitHub. The trust policy allows the role
 to be assumed from `refs/tags/v*` (release pipeline) and `refs/heads/main`
-(workflow_dispatch redeploys); both ECR push and the cops stack's resource
-APIs are scoped in the inline policies of that template.
+(workflow_dispatch redeploys); both ECR push and the application stack's
+resource APIs are scoped in the inline policies of that template.
 
 ## Deploying
 
@@ -79,7 +79,7 @@ us-east-1 account). A direct CLI deploy is therefore just:
 
 ```sh
 aws cloudformation deploy \
-  --stack-name cops \
+  --stack-name car-dev \
   --region us-east-1 \
   --template-file cloudformation.yaml \
   --capabilities CAPABILITY_IAM \
@@ -96,7 +96,7 @@ After deploy, retrieve the lobby endpoint:
 
 ```sh
 aws cloudformation describe-stacks \
-  --stack-name cops \
+  --stack-name car-dev \
   --region us-east-1 \
   --query 'Stacks[0].Outputs[?OutputKey==`ServerHost`].OutputValue' \
   --output text
