@@ -4,6 +4,7 @@
 # Outputs (under build/):
 #   cops_linux.x86_64  + cops_linux.pck
 #   cops_windows.exe   + cops_windows.pck
+#   cops_macos.zip     (universal, unsigned — Gatekeeper bypass required on first run)
 #
 # Usage:
 #   bash scripts/build_desktop.sh           # release builds
@@ -40,6 +41,9 @@ echo "[build] exporting Linux/X11 → build/cops_linux.x86_64"
 
 echo "[build] exporting Windows Desktop → build/cops_windows.exe"
 "$GODOT" --headless "$EXPORT_FLAG" "Windows Desktop" build/cops_windows.exe
+
+echo "[build] exporting macOS → build/cops_macos.zip"
+"$GODOT" --headless "$EXPORT_FLAG" "macOS" build/cops_macos.zip
 
 echo "[build] artifacts:"
 ls -lh build/ | sed 's/^/  /'

@@ -1,9 +1,14 @@
 name: Build desktop artifacts
 
-# Builds Windows + Linux x86_64 release binaries from the Godot project. Runs:
+# Builds Windows + Linux x86_64 + macOS (universal, unsigned) release binaries
+# from the Godot project. Runs:
 #   - on every `v*` tag (alongside deploy-stack.yml — same trigger), attaching
 #     artifacts to the corresponding GitHub Release.
 #   - on manual workflow_dispatch for ad-hoc builds.
+#
+# macOS is exported unsigned (no Apple Developer license needed). Users will
+# need to bypass Gatekeeper on first launch (right-click → Open, or
+# `xattr -dr com.apple.quarantine cops.app`).
 
 on:
   push:
@@ -18,7 +23,7 @@ env:
 
 jobs:
   build:
-    name: Export Windows + Linux x86_64
+    name: Export Windows + Linux + macOS
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -59,6 +64,12 @@ jobs:
             build/cops_windows.exe
             build/cops_windows.pck
 
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cops-macos-universal
+          path: build/cops_macos.zip
+
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -68,3 +79,4 @@ jobs:
             build/cops_linux.pck
             build/cops_windows.exe
             build/cops_windows.pck
+            build/cops_macos.zip

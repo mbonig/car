@@ -25,7 +25,9 @@ Reference implementation: [`/home/matt/projects/dogwars`](../../dogwars) — the
 | `Dockerfile` | Godot headless server image (ARM64, Godot 4.4). |
 | `sidecar/` | Rust orchestrator (axum + AWS SDK). Runs alongside Godot in both task types. |
 | `cloudformation.yaml` | Single-template IaC: cluster, ASG, NLB, task defs, lobby service, IAM, replay bucket. |
+| `infra/deploy-role.cfn.yaml` | One-time IAM role + GitHub OIDC trust used by the deploy workflow. Apply manually. |
 | `.github/workflows/deploy-stack.yml` | Build & push images, then `aws cloudformation deploy`. |
+| `.github/workflows/desktop-build.yml` | Build Windows + Linux + macOS client binaries and attach them to the GitHub Release. |
 
 ## One-time AWS bootstrap
 
@@ -36,21 +38,28 @@ aws ecr create-repository --repository-name car --region us-east-1
 aws ecr create-repository --repository-name car-sidecar --region us-east-1
 ```
 
-GitHub Actions authenticates to AWS via OIDC. The `AWS_DEPLOY_ROLE_ARN` repo
-secret should point to a role that:
+GitHub Actions authenticates to AWS via OIDC against a `cops-deploy-role`
+created by `infra/deploy-role.cfn.yaml`. Apply that template once before the
+first deploy:
 
-- Trusts `token.actions.githubusercontent.com` for this repo.
-- Can `ecr:GetAuthorizationToken`, `ecr:BatchCheckLayerAvailability`, `ecr:Put*`,
-  `ecr:Upload*`, `ecr:Initiate*`, `ecr:Complete*` on both ECR repos.
-- Can `cloudformation:*` on stack `cops` and `iam:PassRole` on the task roles
-  the stack creates (or the broad equivalent — same policy used for dogwars
-  works as long as you allow the new role names).
+```sh
+# Skip OidcProviderArn if no GitHub OIDC provider exists in the account yet.
+aws cloudformation deploy \
+  --stack-name cops-deploy-role \
+  --template-file infra/deploy-role.cfn.yaml \
+  --region us-east-1 \
+  --capabilities CAPABILITY_NAMED_IAM \
+  --parameter-overrides \
+    GitHubOwner=mbonig \
+    GitHubRepo=car \
+    OidcProviderArn=arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com
+```
 
-If you already have the `dogwars` deploy role, you can either:
-1. Reuse it after extending its `iam:PassRole` resource list to cover this
-   stack's `LobbyTaskRole`, `GameTaskRole`, and `ExecutionRole`, or
-2. Create a fresh `cops-deploy` role mirroring the dogwars one and put its
-   ARN in the secret.
+Grab the role ARN from the stack's `RoleArn` output and set it as the
+`AWS_DEPLOY_ROLE_ARN` repo secret on GitHub. The trust policy allows the role
+to be assumed from `refs/tags/v*` (release pipeline) and `refs/heads/main`
+(workflow_dispatch redeploys); both ECR push and the cops stack's resource
+APIs are scoped in the inline policies of that template.
 
 ## Deploying
 
