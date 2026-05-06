@@ -2,12 +2,12 @@ class_name MapEditor extends Node2D
 
 ## In-engine map authoring scene. Offline (no server connection).
 ##
-## Modes: Select | Place Node | Connect Edges
-## File ops: New / Open / Save / Save As / Export JSON / Import JSON
+## Modes: Select | Place Node | Connect Edges | Background
+## File ops: New / Open / Save
 ##
 ## Layout: a full-screen MapView underneath, with a CanvasLayer overlay for UI.
 
-enum Tool { SELECT, PLACE_NODE, CONNECT_EDGES }
+enum Tool { SELECT, PLACE_NODE, CONNECT_EDGES, BACKGROUND }
 
 const DEFAULT_MAPS_DIR := "res://data/maps"
 const USER_MAPS_DIR := "user://maps"
@@ -18,6 +18,7 @@ const USER_MAPS_DIR := "user://maps"
 @onready var _select_btn: Button = $UI/Toolbar/Margin/HBox/SelectBtn
 @onready var _place_btn: Button = $UI/Toolbar/Margin/HBox/PlaceBtn
 @onready var _connect_btn: Button = $UI/Toolbar/Margin/HBox/ConnectBtn
+@onready var _background_btn: Button = $UI/Toolbar/Margin/HBox/BackgroundBtn
 @onready var _new_btn: Button = $UI/Toolbar/Margin/HBox/NewBtn
 @onready var _open_btn: Button = $UI/Toolbar/Margin/HBox/OpenBtn
 @onready var _save_btn: Button = $UI/Toolbar/Margin/HBox/SaveBtn
@@ -49,10 +50,13 @@ func _ready() -> void:
 	_map_view.node_drag_ended.connect(_on_node_drag_ended)
 	_map_view.edge_clicked.connect(_on_edge_clicked)
 	_map_view.edge_handle_drag_ended.connect(_on_edge_handle_drag_ended)
+	_map_view.background_drag_ended.connect(_on_background_drag_ended)
+	_map_view.background_resize_ended.connect(_on_background_resize_ended)
 
 	_select_btn.pressed.connect(func(): _set_tool(Tool.SELECT))
 	_place_btn.pressed.connect(func(): _set_tool(Tool.PLACE_NODE))
 	_connect_btn.pressed.connect(func(): _set_tool(Tool.CONNECT_EDGES))
+	_background_btn.pressed.connect(func(): _set_tool(Tool.BACKGROUND))
 	_new_btn.pressed.connect(_on_new)
 	_open_btn.pressed.connect(_on_open)
 	_save_btn.pressed.connect(_on_save)
@@ -79,6 +83,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_tool(Tool.PLACE_NODE)
 		elif k.keycode == KEY_3:
 			_set_tool(Tool.CONNECT_EDGES)
+		elif k.keycode == KEY_4:
+			_set_tool(Tool.BACKGROUND)
 		elif k.keycode == KEY_DELETE or k.keycode == KEY_BACKSPACE:
 			# Inspector text fields receive the key first via gui_input, so this
 			# only fires when the canvas has focus — safe to delete.
@@ -86,6 +92,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_delete_selected_node()
 			elif _state.selected_edge_index != -1:
 				_delete_selected_edge()
+			elif _tool == Tool.BACKGROUND and _state.map.has_background():
+				_clear_background()
 
 
 func _set_tool(t: int) -> void:
@@ -96,9 +104,21 @@ func _set_tool(t: int) -> void:
 		Tool.SELECT: _tool_label.text = "Tool: Select"
 		Tool.PLACE_NODE: _tool_label.text = "Tool: Place Node"
 		Tool.CONNECT_EDGES: _tool_label.text = "Tool: Connect Edges"
+		Tool.BACKGROUND: _tool_label.text = "Tool: Background"
 	_select_btn.button_pressed = (t == Tool.SELECT)
 	_place_btn.button_pressed = (t == Tool.PLACE_NODE)
 	_connect_btn.button_pressed = (t == Tool.CONNECT_EDGES)
+	_background_btn.button_pressed = (t == Tool.BACKGROUND)
+	# Background-edit mode flips MapView's hit-test priorities so the user can
+	# grab the image directly. Switching away clears any node/edge selection
+	# state in the inspector.
+	_map_view.allow_background_edit = (t == Tool.BACKGROUND)
+	_map_view.set_background_handles_visible(t == Tool.BACKGROUND)
+	if t == Tool.BACKGROUND:
+		_state.selected_node_id = ""
+		_state.selected_edge_index = -1
+		_map_view.set_selected_edge(-1)
+	_refresh_inspector()
 
 
 func _on_node_clicked(node_id: String) -> void:
@@ -260,6 +280,9 @@ func _refresh_inspector() -> void:
 	for child in _inspector_box.get_children():
 		child.queue_free()
 
+	if _tool == Tool.BACKGROUND:
+		_build_background_inspector()
+		return
 	if _state.selected_edge_index != -1:
 		_build_edge_inspector()
 		return
@@ -404,6 +427,214 @@ func _build_edge_inspector() -> void:
 	del_btn.text = "Delete edge (Del)"
 	del_btn.pressed.connect(_delete_selected_edge)
 	_inspector_box.add_child(del_btn)
+
+
+func _build_background_inspector() -> void:
+	var title := Label.new()
+	title.add_theme_font_size_override("font_size", 16)
+	title.text = "Background image"
+	_inspector_box.add_child(title)
+
+	if not _state.map.has_background():
+		_inspector_box.add_child(_make_label("No background set."))
+		var pick_btn := Button.new()
+		pick_btn.text = "Choose Image…"
+		pick_btn.pressed.connect(_choose_background_image)
+		_inspector_box.add_child(pick_btn)
+		_inspector_box.add_child(_make_label("Tip: corners resize (aspect-locked); body translates."))
+		return
+
+	_inspector_box.add_child(_make_label("Format: %s" % _state.map.background_image_format))
+	_inspector_box.add_child(_make_label("Bytes:  %d" % _state.map.background_image_data.size()))
+
+	var replace_btn := Button.new()
+	replace_btn.text = "Replace Image…"
+	replace_btn.pressed.connect(_choose_background_image)
+	_inspector_box.add_child(replace_btn)
+
+	var bg_pos: Vector2 = _state.map.background_position
+	var bg_size: Vector2 = _state.map.background_size
+	# Aspect ratio is locked: editing one size dimension derives the other so
+	# the SpinBoxes match the canvas drag behavior.
+	var aspect: float = (bg_size.x / bg_size.y) if bg_size.y > 0.0 else 1.0
+
+	var px := _make_spin(-100000, 100000, 1, bg_pos.x)
+	px.value_changed.connect(func(v: float):
+		_state.map.background_position.x = v
+		_map_view.refresh_background())
+	_inspector_box.add_child(_make_label("X:"))
+	_inspector_box.add_child(px)
+
+	var py := _make_spin(-100000, 100000, 1, bg_pos.y)
+	py.value_changed.connect(func(v: float):
+		_state.map.background_position.y = v
+		_map_view.refresh_background())
+	_inspector_box.add_child(_make_label("Y:"))
+	_inspector_box.add_child(py)
+
+	# Width/height edits are aspect-locked: setting one updates the other in
+	# the data model + canvas. The other SpinBox isn't reflected back here to
+	# avoid clobbering whichever field the user is currently editing — the
+	# next inspector refresh (drag end / undo / tool switch) catches up.
+	var sw := _make_spin(_BG_INSPECTOR_MIN, 100000, 1, bg_size.x)
+	sw.value_changed.connect(func(v: float):
+		var h: float = v / max(aspect, 0.0001)
+		_state.map.background_size = Vector2(v, h)
+		_map_view.refresh_background())
+	_inspector_box.add_child(_make_label("Width:"))
+	_inspector_box.add_child(sw)
+
+	var sh := _make_spin(_BG_INSPECTOR_MIN, 100000, 1, bg_size.y)
+	sh.value_changed.connect(func(v: float):
+		var w: float = v * aspect
+		_state.map.background_size = Vector2(w, v)
+		_map_view.refresh_background())
+	_inspector_box.add_child(_make_label("Height:"))
+	_inspector_box.add_child(sh)
+
+	_inspector_box.add_child(_make_label("Drag image to move; drag a corner to resize."))
+
+	var del_btn := Button.new()
+	del_btn.text = "Remove Background (Del)"
+	del_btn.pressed.connect(_clear_background)
+	_inspector_box.add_child(del_btn)
+
+
+static func _make_spin(min_v: float, max_v: float, step: float, value: float) -> SpinBox:
+	var s := SpinBox.new()
+	s.min_value = min_v
+	s.max_value = max_v
+	s.step = step
+	s.value = value
+	return s
+
+
+const _BG_INSPECTOR_MIN: float = 16.0
+
+
+func _choose_background_image() -> void:
+	var dlg := FileDialog.new()
+	dlg.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dlg.access = FileDialog.ACCESS_FILESYSTEM
+	dlg.add_filter("*.png,*.jpg,*.jpeg,*.webp ; Image")
+	dlg.current_dir = ProjectSettings.globalize_path(DEFAULT_MAPS_DIR)
+	dlg.file_selected.connect(func(path: String):
+		_load_background_image_from_path(path)
+		dlg.queue_free())
+	add_child(dlg)
+	dlg.popup_centered_ratio(0.7)
+
+
+func _load_background_image_from_path(path: String) -> void:
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if bytes.is_empty():
+		_set_status("Image load failed: empty or unreadable file.")
+		return
+	var fmt: String = _format_from_path(path)
+	if fmt == "":
+		_set_status("Unsupported image format: %s" % path.get_extension())
+		return
+	var img := Image.new()
+	var err: int = ERR_INVALID_DATA
+	match fmt:
+		"png": err = img.load_png_from_buffer(bytes)
+		"jpg": err = img.load_jpg_from_buffer(bytes)
+		"webp": err = img.load_webp_from_buffer(bytes)
+	if err != OK:
+		_set_status("Image decode failed (err %d)." % err)
+		return
+	# Default size: native pixel size. Default position: center the image at
+	# the current camera target so it lands somewhere visible.
+	var native: Vector2 = Vector2(img.get_width(), img.get_height())
+	if native.x <= 0.0 or native.y <= 0.0:
+		_set_status("Image has no pixels.")
+		return
+	var center: Vector2 = _map_view.get_camera().position
+	var new_pos: Vector2 = center - native * 0.5
+	var prev := _capture_background_state()
+	var next: Dictionary = {
+		"data": bytes,
+		"format": fmt,
+		"position": new_pos,
+		"size": native,
+	}
+	_apply_background_state(next)
+	_state.push_undo(
+		func(): _apply_background_state(prev),
+		func(): _apply_background_state(next))
+	_set_status("Loaded background %s (%dx%d)." % [path.get_file(), int(native.x), int(native.y)])
+
+
+static func _format_from_path(path: String) -> String:
+	var ext: String = path.get_extension().to_lower()
+	if ext == "png": return "png"
+	if ext == "jpg" or ext == "jpeg": return "jpg"
+	if ext == "webp": return "webp"
+	return ""
+
+
+func _capture_background_state() -> Dictionary:
+	return {
+		"data": _state.map.background_image_data,
+		"format": _state.map.background_image_format,
+		"position": _state.map.background_position,
+		"size": _state.map.background_size,
+	}
+
+
+func _apply_background_state(s: Dictionary) -> void:
+	_state.map.background_image_data = s.get("data", PackedByteArray())
+	_state.map.background_image_format = String(s.get("format", ""))
+	_state.map.background_position = s.get("position", Vector2.ZERO)
+	_state.map.background_size = s.get("size", Vector2.ZERO)
+	_map_view.refresh_background()
+	if _tool == Tool.BACKGROUND:
+		_refresh_inspector()
+
+
+func _clear_background() -> void:
+	if not _state.map.has_background():
+		return
+	var prev := _capture_background_state()
+	var empty: Dictionary = {
+		"data": PackedByteArray(),
+		"format": "",
+		"position": Vector2.ZERO,
+		"size": Vector2.ZERO,
+	}
+	_apply_background_state(empty)
+	_state.push_undo(
+		func(): _apply_background_state(prev),
+		func(): _apply_background_state(empty))
+	_set_status("Removed background.")
+
+
+func _on_background_drag_ended(from_rect: Rect2, to_rect: Rect2) -> void:
+	if from_rect == to_rect:
+		return
+	_state.push_undo(
+		func(): _apply_background_rect(from_rect),
+		func(): _apply_background_rect(to_rect))
+	_refresh_inspector()
+	_set_status("Moved background to (%d, %d)." % [int(to_rect.position.x), int(to_rect.position.y)])
+
+
+func _on_background_resize_ended(from_rect: Rect2, to_rect: Rect2) -> void:
+	if from_rect == to_rect:
+		return
+	_state.push_undo(
+		func(): _apply_background_rect(from_rect),
+		func(): _apply_background_rect(to_rect))
+	_refresh_inspector()
+	_set_status("Resized background to %dx%d." % [int(to_rect.size.x), int(to_rect.size.y)])
+
+
+func _apply_background_rect(r: Rect2) -> void:
+	_state.map.background_position = r.position
+	_state.map.background_size = r.size
+	_map_view.refresh_background()
+	if _tool == Tool.BACKGROUND:
+		_refresh_inspector()
 
 
 func _set_edge_curve(idx: int, on: bool) -> void:

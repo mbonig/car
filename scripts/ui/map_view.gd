@@ -23,6 +23,12 @@ signal node_drag_ended(node_id: String, from_pos: Vector2, to_pos: Vector2)
 # currently selected edge. The MapEdge.control_points entry has already been
 # updated to to_pos; from_pos is the position at press time.
 signal edge_handle_drag_ended(edge_index: int, handle_index: int, from_pos: Vector2, to_pos: Vector2)
+# Editor only (gated by allow_background_edit). Fires once when the user
+# finishes dragging the background body (translate) or a corner handle
+# (aspect-locked resize). The map's background_position/background_size have
+# already been updated to to_rect; from_rect is the rect at press time.
+signal background_drag_ended(from_rect: Rect2, to_rect: Rect2)
+signal background_resize_ended(from_rect: Rect2, to_rect: Rect2)
 
 const NodeViewScene := preload("res://scenes/game/node_view.tscn")
 const EdgeViewScene := preload("res://scenes/game/edge_view.tscn")
@@ -34,15 +40,24 @@ const EdgeViewScene := preload("res://scenes/game/edge_view.tscn")
 # board), a press-on-node is a click-only interaction and motion is ignored
 # (no pan, no drag) until release.
 @export var allow_node_drag: bool = false
+# Editor-only: when true, the BackgroundView shows corner/body handles and
+# this MapView's hit-test prefers the background over nodes/edges so the user
+# can drag/resize the image. When false (game board, or other editor tools)
+# the background is purely visual and ignores input.
+@export var allow_background_edit: bool = false
 
 const _DRAG_THRESHOLD: float = 4.0
 # How close (in world units) the cursor must be to an edge polyline for a
 # press to count as an edge click. Edges render at width 6, so this is a
 # fairly generous halo.
 const _EDGE_HIT_THRESHOLD: float = 12.0
+# Minimum world-space size (per axis) the user can shrink the background to.
+# Prevents collapsing the rect to zero where it'd be impossible to grab again.
+const _BG_MIN_SIZE: float = 16.0
 
 var _map: GameMap = null
 var _camera: Camera2D
+var _background: BackgroundView
 var _edges_root: Node2D
 var _nodes_root: Node2D
 var _pieces_root: Node2D
@@ -52,11 +67,14 @@ var _selected_edge_index: int = -1
 var _mouse_down: bool = false
 var _panning: bool = false
 var _press_pos: Vector2
+var _press_world_pos: Vector2
 # Set on left-press to whatever the cursor is over, mutually exclusive:
 #   - _press_node_id != ""             → press on a node
 #   - _press_handle_edge_index != -1   → press on a control handle of selected edge
 #   - _press_edge_index != -1          → press on an edge body
-#   - all three sentinels              → press on empty canvas
+#   - _press_bg_corner != -1           → press on a background corner handle
+#   - _press_bg_body                   → press on the background image body
+#   - all sentinels                    → press on empty canvas
 # Drives the click/pan/drag-node/drag-handle decision in motion + release.
 var _press_node_id: String = ""
 var _press_node_origin: Vector2
@@ -66,10 +84,16 @@ var _press_handle_edge_index: int = -1
 var _press_handle_index: int = -1
 var _press_handle_origin: Vector2
 var _dragging_handle: bool = false
+var _press_bg_corner: int = -1
+var _press_bg_body: bool = false
+var _press_bg_origin_rect: Rect2 = Rect2()
+var _dragging_bg_corner: bool = false
+var _dragging_bg_body: bool = false
 
 
 func _ready() -> void:
 	_camera = $Camera2D
+	_background = $Background
 	_edges_root = $Edges
 	_nodes_root = $Nodes
 	_pieces_root = $Pieces
@@ -80,6 +104,30 @@ func set_map(m: GameMap) -> void:
 	_map = m
 	_selected_edge_index = -1
 	_rebuild()
+	refresh_background()
+
+
+# Push the map's background fields into the BackgroundView. Call after
+# mutating background_image_data / position / size on the map (e.g. after
+# loading a new image, undoing a remove, or applying a drag).
+func refresh_background() -> void:
+	if _background == null:
+		return
+	if _map == null or not _map.has_background():
+		_background.clear_image()
+		return
+	_background.set_data(
+		_map.background_image_data,
+		_map.background_image_format,
+		_map.background_position,
+		_map.background_size)
+
+
+# Set just the rect (for live drag updates) without rebuilding the texture.
+func set_background_rect(pos: Vector2, sz: Vector2) -> void:
+	if _background == null:
+		return
+	_background.set_rect(pos, sz)
 
 
 func get_map() -> GameMap:
@@ -202,47 +250,82 @@ func _unhandled_input(event: InputEvent) -> void:
 			#   - drag-node   (motion, press on a node,   allow_node_drag=true)
 			#   - drag-handle (motion, press on a bezier handle of selected edge,
 			#                  also gated on allow_node_drag)
-			# Hit-test order at press: handle → node → edge → empty.
+			#   - drag-bg-*   (motion, press on background corner / body, only
+			#                  when allow_background_edit=true; nodes/edges are
+			#                  ignored in that mode so the canvas-wide image
+			#                  stays grabbable)
+			# Hit-test order at press (non-bg mode): handle → node → edge → empty.
+			# Hit-test order at press (bg mode): bg corner → bg body → empty.
 			if mb.pressed:
 				_press_pos = mb.position
+				_press_world_pos = _camera.get_global_mouse_position()
 				_mouse_down = true
 				_panning = false
 				_dragging_node = false
 				_dragging_handle = false
+				_dragging_bg_corner = false
+				_dragging_bg_body = false
 				_press_node_id = ""
 				_press_edge_index = -1
 				_press_handle_edge_index = -1
 				_press_handle_index = -1
-				var world: Vector2 = _camera.get_global_mouse_position()
-				var handle: Vector2i = _handle_at_world(world)
-				if handle.x != -1:
-					_press_handle_edge_index = handle.x
-					_press_handle_index = handle.y
-					_press_handle_origin = _map.edges[handle.x].control_points[handle.y]
+				_press_bg_corner = -1
+				_press_bg_body = false
+				var world: Vector2 = _press_world_pos
+				if allow_background_edit and _background != null and _background.has_image():
+					var corner: int = _bg_corner_at_world(world)
+					if corner != -1:
+						_press_bg_corner = corner
+						_press_bg_origin_rect = _background.get_rect_world()
+					elif _bg_body_at_world(world):
+						_press_bg_body = true
+						_press_bg_origin_rect = _background.get_rect_world()
 				else:
-					_press_node_id = _node_id_at_world(world)
-					if _press_node_id != "":
-						_press_node_origin = _node_views[_press_node_id].position
-					elif allow_canvas_click:
-						_press_edge_index = _edge_index_at_world(world)
+					var handle: Vector2i = _handle_at_world(world)
+					if handle.x != -1:
+						_press_handle_edge_index = handle.x
+						_press_handle_index = handle.y
+						_press_handle_origin = _map.edges[handle.x].control_points[handle.y]
+					else:
+						_press_node_id = _node_id_at_world(world)
+						if _press_node_id != "":
+							_press_node_origin = _node_views[_press_node_id].position
+						elif allow_canvas_click:
+							_press_edge_index = _edge_index_at_world(world)
 			else:
 				var was_panning := _panning
 				var was_dragging_node := _dragging_node
 				var was_dragging_handle := _dragging_handle
+				var was_dragging_bg_corner := _dragging_bg_corner
+				var was_dragging_bg_body := _dragging_bg_body
 				var was_pressed := _mouse_down
 				var pressed_node := _press_node_id
 				var pressed_edge := _press_edge_index
 				var pressed_handle_edge := _press_handle_edge_index
 				var pressed_handle_idx := _press_handle_index
+				var press_bg_origin: Rect2 = _press_bg_origin_rect
 				_mouse_down = false
 				_panning = false
 				_dragging_node = false
 				_dragging_handle = false
+				_dragging_bg_corner = false
+				_dragging_bg_body = false
 				_press_node_id = ""
 				_press_edge_index = -1
 				_press_handle_edge_index = -1
 				_press_handle_index = -1
-				if was_dragging_handle:
+				_press_bg_corner = -1
+				_press_bg_body = false
+				_press_bg_origin_rect = Rect2()
+				if was_dragging_bg_corner:
+					var to_rect_r: Rect2 = _commit_bg_rect_to_map()
+					background_resize_ended.emit(press_bg_origin, to_rect_r)
+					get_viewport().set_input_as_handled()
+				elif was_dragging_bg_body:
+					var to_rect_b: Rect2 = _commit_bg_rect_to_map()
+					background_drag_ended.emit(press_bg_origin, to_rect_b)
+					get_viewport().set_input_as_handled()
+				elif was_dragging_handle:
 					var to_pos: Vector2 = _map.edges[pressed_handle_edge].control_points[pressed_handle_idx]
 					edge_handle_drag_ended.emit(pressed_handle_edge, pressed_handle_idx, _press_handle_origin, to_pos)
 					get_viewport().set_input_as_handled()
@@ -252,20 +335,24 @@ func _unhandled_input(event: InputEvent) -> void:
 					node_drag_ended.emit(pressed_node, _press_node_origin, to_pos2)
 					get_viewport().set_input_as_handled()
 				elif was_pressed and not was_panning:
-					# Pressing a handle without dragging is a no-op — the edge
-					# is already selected (that's how the handle came up).
+					# Pressing a handle (edge or bg corner) without dragging
+					# is a no-op — the relevant thing is already selected.
 					if pressed_node != "":
 						node_clicked.emit(pressed_node)
 					elif pressed_edge != -1:
 						edge_clicked.emit(pressed_edge)
-					elif pressed_handle_edge == -1 and allow_canvas_click:
+					elif pressed_handle_edge == -1 and not allow_background_edit and allow_canvas_click:
 						canvas_clicked.emit(_camera.get_global_mouse_position())
 				if was_panning:
 					get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and _mouse_down:
 		var mm := event as InputEventMouseMotion
-		if not _panning and not _dragging_node and not _dragging_handle and mm.position.distance_to(_press_pos) >= _DRAG_THRESHOLD:
-			if _press_handle_edge_index != -1:
+		if not _panning and not _dragging_node and not _dragging_handle and not _dragging_bg_corner and not _dragging_bg_body and mm.position.distance_to(_press_pos) >= _DRAG_THRESHOLD:
+			if _press_bg_corner != -1:
+				_dragging_bg_corner = true
+			elif _press_bg_body:
+				_dragging_bg_body = true
+			elif _press_handle_edge_index != -1:
 				# Handle drag is an editor-only interaction; gate it the same
 				# way as node drag.
 				if allow_node_drag:
@@ -276,10 +363,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				# drag — a press on a node is a click-only interaction.
 				if allow_node_drag:
 					_dragging_node = true
-			else:
-				# Press on edge body or empty canvas → drag-pans.
+			elif not allow_background_edit:
+				# Press on edge body or empty canvas → drag-pans. In bg edit
+				# mode we don't pan from empty space because the canvas IS
+				# the image; the user expects clicks/drags to relate to it.
 				_panning = true
-		if _dragging_handle:
+		if _dragging_bg_corner:
+			var world_c: Vector2 = _camera.get_global_mouse_position()
+			var new_rect: Rect2 = _aspect_locked_corner_rect(_press_bg_origin_rect, _press_bg_corner, world_c)
+			set_background_rect(new_rect.position, new_rect.size)
+			get_viewport().set_input_as_handled()
+		elif _dragging_bg_body:
+			var world_b: Vector2 = _camera.get_global_mouse_position()
+			var delta: Vector2 = world_b - _press_world_pos
+			set_background_rect(_press_bg_origin_rect.position + delta, _press_bg_origin_rect.size)
+			get_viewport().set_input_as_handled()
+		elif _dragging_handle:
 			_map.edges[_press_handle_edge_index].control_points[_press_handle_index] = _camera.get_global_mouse_position()
 			refresh_edges()
 			get_viewport().set_input_as_handled()
@@ -351,6 +450,84 @@ func _handle_at_world(world_pos: Vector2) -> Vector2i:
 	return Vector2i(-1, -1)
 
 
+# Hit-test the four background corner handles. Only meaningful in editor when
+# allow_background_edit is true (otherwise no handles are drawn). Returns
+# 0..3 (TL/TR/BR/BL) on hit, -1 on miss.
+func _bg_corner_at_world(world_pos: Vector2) -> int:
+	if _background == null or not _background.has_image():
+		return -1
+	for i in 4:
+		if world_pos.distance_to(_background.corner_position(i)) <= BackgroundView.HANDLE_HIT_RADIUS:
+			return i
+	return -1
+
+
+func _bg_body_at_world(world_pos: Vector2) -> bool:
+	if _background == null or not _background.has_image():
+		return false
+	return _background.get_rect_world().has_point(world_pos)
+
+
+# Compute the new background rect during an aspect-locked corner drag. The
+# corner opposite the dragged one stays fixed; the new size is uniform-scaled
+# from the press-time size by whichever axis the cursor moved further on.
+# Enforces a minimum world-size so the rect can never collapse to nothing.
+func _aspect_locked_corner_rect(origin: Rect2, corner: int, cur: Vector2) -> Rect2:
+	var anchor: Vector2 = _opposite_corner_pos(origin, corner)
+	var origin_size: Vector2 = origin.size
+	if origin_size.x <= 0.0 or origin_size.y <= 0.0:
+		return origin
+	var sx: float = abs(cur.x - anchor.x) / origin_size.x
+	var sy: float = abs(cur.y - anchor.y) / origin_size.y
+	var s: float = max(sx, sy)
+	# Clamp scale so neither axis falls below _BG_MIN_SIZE.
+	var min_s: float = max(_BG_MIN_SIZE / origin_size.x, _BG_MIN_SIZE / origin_size.y)
+	if s < min_s:
+		s = min_s
+	var new_size: Vector2 = origin_size * s
+	var new_pos: Vector2
+	match corner:
+		BackgroundView.CORNER_TL:
+			new_pos = anchor - new_size
+		BackgroundView.CORNER_TR:
+			new_pos = Vector2(anchor.x, anchor.y - new_size.y)
+		BackgroundView.CORNER_BR:
+			new_pos = anchor
+		BackgroundView.CORNER_BL:
+			new_pos = Vector2(anchor.x - new_size.x, anchor.y)
+		_:
+			new_pos = origin.position
+	return Rect2(new_pos, new_size)
+
+
+func _opposite_corner_pos(rect: Rect2, corner: int) -> Vector2:
+	match corner:
+		BackgroundView.CORNER_TL: return rect.position + rect.size                    # BR
+		BackgroundView.CORNER_TR: return rect.position + Vector2(0.0, rect.size.y)    # BL
+		BackgroundView.CORNER_BR: return rect.position                                # TL
+		BackgroundView.CORNER_BL: return rect.position + Vector2(rect.size.x, 0.0)    # TR
+	return rect.position
+
+
+# Writes the BackgroundView's current rect (which has been updated live during
+# a drag) back into the map's background_position/background_size and returns
+# the new rect.
+func _commit_bg_rect_to_map() -> Rect2:
+	if _background == null or _map == null:
+		return Rect2()
+	var r: Rect2 = _background.get_rect_world()
+	_map.background_position = r.position
+	_map.background_size = r.size
+	return r
+
+
+# Editor calls this to surface the four corner handles when the Background
+# tool is active. Pass false to hide them.
+func set_background_handles_visible(on: bool) -> void:
+	if _background != null:
+		_background.set_handles_visible(on)
+
+
 # Editor calls this to highlight the selected edge and surface its bezier
 # control handles for hit-testing/dragging. Pass -1 to clear.
 func set_selected_edge(idx: int) -> void:
@@ -395,20 +572,29 @@ func get_camera() -> Camera2D:
 # with a small margin. Clamped by min_zoom/max_zoom. No-op if the map has no
 # nodes or the viewport hasn't been sized yet (deferred to next frame).
 func fit_view_to_map(padding: float = 1.1) -> void:
-	if _map == null or _map.nodes.is_empty() or _camera == null:
+	if _map == null or _camera == null:
 		return
 	var vp: Vector2 = get_viewport_rect().size
 	if vp.x <= 0.0 or vp.y <= 0.0:
 		call_deferred("fit_view_to_map", padding)
 		return
-	var min_p: Vector2 = _map.nodes[0].position
-	var max_p: Vector2 = min_p
-	for n in _map.nodes:
-		var p: Vector2 = n.position
-		min_p.x = min(min_p.x, p.x)
-		min_p.y = min(min_p.y, p.y)
-		max_p.x = max(max_p.x, p.x)
-		max_p.y = max(max_p.y, p.y)
+	var min_p: Vector2
+	var max_p: Vector2
+	if not _map.nodes.is_empty():
+		min_p = _map.nodes[0].position
+		max_p = min_p
+		for n in _map.nodes:
+			var p: Vector2 = n.position
+			min_p.x = min(min_p.x, p.x)
+			min_p.y = min(min_p.y, p.y)
+			max_p.x = max(max_p.x, p.x)
+			max_p.y = max(max_p.y, p.y)
+	elif _map.has_background():
+		# Empty map with only an image set — frame the image so it's visible.
+		min_p = _map.background_position
+		max_p = _map.background_position + _map.background_size
+	else:
+		return
 	var span: Vector2 = max_p - min_p
 	if span.x <= 0.0:
 		span.x = 1.0

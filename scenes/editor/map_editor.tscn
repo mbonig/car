@@ -40,6 +40,11 @@ layout_mode = 2
 text = "Connect (3)"
 toggle_mode = true
 
+[node name="BackgroundBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+layout_mode = 2
+text = "Background (4)"
+toggle_mode = true
+
 [node name="VSep1" type="VSeparator" parent="UI/Toolbar/Margin/HBox"]
 layout_mode = 2
 

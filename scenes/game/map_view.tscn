@@ -1,9 +1,13 @@
-[gd_scene load_steps=2 format=3 uid="uid://b0xkmvw6mapvw"]
+[gd_scene load_steps=3 format=3 uid="uid://b0xkmvw6mapvw"]
 
 [ext_resource type="Script" path="res://scripts/ui/map_view.gd" id="1_mapview"]
+[ext_resource type="Script" path="res://scripts/ui/background_view.gd" id="2_bgview"]
 
 [node name="MapView" type="Node2D"]
 script = ExtResource("1_mapview")
+
+[node name="Background" type="Node2D" parent="."]
+script = ExtResource("2_bgview")
 
 [node name="Camera2D" type="Camera2D" parent="."]
 
