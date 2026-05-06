@@ -505,15 +505,13 @@ func _swap_to_replay() -> void:
 
 
 # Sweep root of any stray scene nodes left over from earlier transitions.
-# Anything that isn't an autoload or the SceneTree's edited_scene_root is
-# fair game — these are the leak targets.
-const _AUTOLOAD_NAMES := ["Const", "Username", "Net", "ServerLobby", "ClientNet", "Voice"]
-
-
+# Autoloads are identified via ProjectSettings so this never drifts from the
+# real list — freeing an autoload here would tear down singletons like
+# Palette/AppTheme and leave the next scene unstyled.
 static func _purge_stale_scene_nodes(tree: SceneTree) -> void:
 	var to_kill: Array = []
 	for c in tree.root.get_children():
-		if c.name in _AUTOLOAD_NAMES:
+		if ProjectSettings.has_setting("autoload/" + str(c.name)):
 			continue
 		to_kill.append(c)
 	for n in to_kill:

@@ -23,7 +23,7 @@ static func build(
 	row.add_child(_make_name_button(player_name, is_bot, accent, creator_name, on_name_pressed))
 	row.add_child(_make_mic(player_name, is_bot))
 	if on_remove_pressed.is_valid():
-		row.add_child(_make_remove_button(player_name, on_remove_pressed))
+		row.add_child(_make_kick_button(player_name, on_remove_pressed))
 	return row
 
 
@@ -71,11 +71,16 @@ static func _make_mic(player_name: String, is_bot: bool) -> MicIcon:
 	return mic
 
 
-static func _make_remove_button(player_name: String, on_remove_pressed: Callable) -> Button:
-	var btn := Button.new()
-	btn.text = "Remove"
-	btn.add_theme_color_override("font_color", Palette.INK_MUTED)
-	btn.add_theme_color_override("font_hover_color", Palette.ROBBER)
-	btn.add_theme_color_override("font_pressed_color", Palette.ROBBER)
+static func _make_kick_button(player_name: String, on_remove_pressed: Callable) -> TextureButton:
+	var btn := TextureButton.new()
+	btn.texture_normal = preload("res://assets/icons/boot.svg")
+	btn.tooltip_text = "Kick player"
+	btn.ignore_texture_size = true
+	btn.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+	btn.custom_minimum_size = Vector2(28, 28)
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	btn.modulate = Palette.INK_MUTED
+	btn.mouse_entered.connect(func(): btn.modulate = Palette.ROBBER)
+	btn.mouse_exited.connect(func(): btn.modulate = Palette.INK_MUTED)
 	btn.pressed.connect(func(): on_remove_pressed.call(player_name))
 	return btn
