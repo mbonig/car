@@ -442,7 +442,7 @@ Resources:
         AutoScalingGroupArn: !Ref AutoScalingGroup
         ManagedScaling:
           Status: ENABLED
-          TargetCapacity: 80
+          TargetCapacity: 100
           MinimumScalingStepSize: 1
           MaximumScalingStepSize: 2
         ManagedTerminationProtection: ENABLED
