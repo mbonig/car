@@ -24,6 +24,11 @@ var _size: Vector2 = Vector2.ZERO
 var _handles_visible: bool = false
 
 
+func _ready() -> void:
+	# Required for the tiled dot-grid texture (see _draw_dot_grid).
+	texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+
+
 # Returns true if the bytes decoded into a usable texture (or were intentionally
 # empty). Returns false when bytes were present but couldn't be decoded — the
 # caller should surface that to the user. Either way the rect (_pos/_size) is
@@ -109,18 +114,44 @@ func _draw() -> void:
 
 # Faint cream-on-cream playmat grid covering a generous extent around origin.
 # Renders only when no map background image is set, so editor backgrounds
-# stay untouched.
-const _GRID_SPACING: float = 64.0
+# stay untouched. Implemented as a single tiled draw_texture_rect — drawing
+# 15k+ individual circles each frame (125×125 at 4000-unit extent) tanked
+# the GL Compatibility renderer and made the whole game feel laggy.
+const _GRID_SPACING: int = 64
 const _GRID_DOT_RADIUS: float = 1.5
 const _GRID_EXTENT: float = 4000.0
+static var _grid_tile_tex: ImageTexture = null
 
 
 func _draw_dot_grid() -> void:
+	if _grid_tile_tex == null:
+		_grid_tile_tex = _build_grid_tile()
+	# Tile is one dot at the center of a _GRID_SPACING×_GRID_SPACING cell.
+	# Offset the rect by half a tile so the first dot lands on world (0, 0).
+	var half: float = _GRID_SPACING * 0.5
+	var rect := Rect2(
+		-_GRID_EXTENT - half, -_GRID_EXTENT - half,
+		_GRID_EXTENT * 2.0 + _GRID_SPACING, _GRID_EXTENT * 2.0 + _GRID_SPACING)
+	draw_texture_rect(_grid_tile_tex, rect, true)
+
+
+static func _build_grid_tile() -> ImageTexture:
+	var img := Image.create(_GRID_SPACING, _GRID_SPACING, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
 	var dot_color: Color = Palette.BG.darkened(0.04)
-	var x: float = -_GRID_EXTENT
-	while x <= _GRID_EXTENT:
-		var y: float = -_GRID_EXTENT
-		while y <= _GRID_EXTENT:
-			draw_circle(Vector2(x, y), _GRID_DOT_RADIUS, dot_color)
-			y += _GRID_SPACING
-		x += _GRID_SPACING
+	var c: float = _GRID_SPACING * 0.5
+	var r: int = int(ceil(_GRID_DOT_RADIUS)) + 1
+	var ci: int = int(c)
+	for y in range(ci - r, ci + r + 1):
+		for x in range(ci - r, ci + r + 1):
+			var dx: float = float(x) + 0.5 - c
+			var dy: float = float(y) + 0.5 - c
+			var d: float = sqrt(dx * dx + dy * dy)
+			if d <= _GRID_DOT_RADIUS:
+				img.set_pixel(x, y, dot_color)
+			elif d <= _GRID_DOT_RADIUS + 1.0:
+				var a: float = 1.0 - (d - _GRID_DOT_RADIUS)
+				var col := dot_color
+				col.a *= a
+				img.set_pixel(x, y, col)
+	return ImageTexture.create_from_image(img)
