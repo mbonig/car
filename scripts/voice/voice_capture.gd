@@ -17,7 +17,7 @@ class_name VoiceCapture extends Node
 ##     device when PA/PipeWire's "Default" routes to a monitor instead of the mic.
 
 const SAMPLE_RATE_HZ: int = 16000
-const FRAME_INTERVAL_S: float = 0.2  # 5 frames/sec; ~6400 bytes per frame
+const FRAME_INTERVAL_S: float = 0.04  # 25 frames/sec; ~1280 bytes per frame (fits ENet MTU 1392)
 const VAD_THRESHOLD: float = 0.005   # RMS in [0,1]; tuned for typical mic levels
 const VAD_HANGOVER_FRAMES: int = 3   # keep transmitting briefly after speech
 const DIAG_TICK_INTERVAL: int = 25   # every Nth tick (~5s) print a heartbeat when debug=true
