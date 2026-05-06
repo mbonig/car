@@ -45,6 +45,10 @@ const EdgeViewScene := preload("res://scenes/game/edge_view.tscn")
 # can drag/resize the image. When false (game board, or other editor tools)
 # the background is purely visual and ignores input.
 @export var allow_background_edit: bool = false
+# When true, the map's background image (if any) is rendered. Game and replay
+# leave this false — the background is an editor-time aid for laying out nodes
+# over a reference image, not part of the player-facing board.
+@export var show_background: bool = false
 
 const _DRAG_THRESHOLD: float = 4.0
 # How close (in world units) the cursor must be to an edge polyline for a
@@ -113,7 +117,7 @@ func set_map(m: GameMap) -> void:
 func refresh_background() -> void:
 	if _background == null:
 		return
-	if _map == null or not _map.has_background():
+	if not show_background or _map == null or not _map.has_background():
 		_background.clear_image()
 		return
 	_background.set_data(

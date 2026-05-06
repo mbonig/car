@@ -44,6 +44,7 @@ func _ready() -> void:
 
 	_map_view.allow_canvas_click = true
 	_map_view.allow_node_drag = true
+	_map_view.show_background = true
 	_map_view.set_map(_state.map)
 	_map_view.node_clicked.connect(_on_node_clicked)
 	_map_view.canvas_clicked.connect(_on_canvas_clicked)
