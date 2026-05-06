@@ -421,6 +421,26 @@ func on_peer_disconnected(peer_id: int) -> void:
 		var sg: ServerGame = games[g_id]
 		if sg.connected_peers.has(peer_id):
 			sg.unregister_peer(peer_id)
+	# Waiting rooms are not in-progress matches — drop the disconnected user
+	# so an abandoned room (e.g. creator closes their tab) frees its warm slot
+	# instead of holding it until the sidecar's reservation TTL expires.
+	for g_id in games.keys():
+		var sg: ServerGame = games[g_id]
+		if sg.game.status != Const.STATUS_WAITING_ROOM:
+			continue
+		if sg.get_player(username) == null:
+			continue
+		sg.remove_player(username)
+		if game_player_tokens.has(g_id):
+			(game_player_tokens[g_id] as Dictionary).erase(username)
+		if sg.players.is_empty():
+			games.erase(g_id)
+			game_player_tokens.erase(g_id)
+			warm_status.erase(g_id)
+			sg.queue_free()
+			if Const.server_mode() == Const.MODE_LOBBY:
+				_release_warm_slot(g_id)
+			break
 
 
 # Internals.
