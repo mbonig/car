@@ -36,13 +36,15 @@ use tracing::{info, warn};
 
 const TAG_ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
 // Reservations created by an opened-but-never-started waiting room get
-// evicted by the sweeper after this long. Tunable; 30 min is generous.
-const RESERVATION_TTL_SECS: i64 = 30 * 60;
+// evicted by the sweeper after this long. The lobby's /assign-reserved
+// failure path falls back to a fresh /provision-game, so an over-aggressive
+// TTL just means the next start attempt re-provisions.
+const RESERVATION_TTL_SECS: i64 = 5 * 60;
 const SWEEPER_INTERVAL_SECS: u64 = 60;
 // A game match has a hard cap. If a game task is still RUNNING this long
 // after assignment, the sweeper force-stops it and tears down the
-// listener/TG. 90 minutes is well past any reasonable Cops & Robbers match.
-const MAX_GAME_DURATION_SECS: i64 = 90 * 60;
+// listener/TG.
+const MAX_GAME_DURATION_SECS: i64 = 45 * 60;
 
 // A provisioned game-task slot. Created on /reserve-slot, held in the
 // reservations map until /assign-reserved pushes the Assignment, then
