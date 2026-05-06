@@ -2,8 +2,8 @@
 # Build distributable desktop binaries for Cops & Robbers.
 #
 # Outputs (under build/):
-#   cops_linux.x86_64  + cops_linux.pck
-#   cops_windows.exe   + cops_windows.pck
+#   cops_linux.x86_64  (single file, .pck embedded)
+#   cops_windows.exe   (single file, .pck embedded)
 #   cops_macos.zip     (universal, unsigned — Gatekeeper bypass required on first run)
 #
 # Usage:
