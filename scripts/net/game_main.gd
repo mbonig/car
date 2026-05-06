@@ -22,6 +22,14 @@ class_name GameMain extends Node
 
 const REPLAY_WINDOW_SECONDS := 60.0
 const ASSIGNMENT_POLL_SECONDS := 1.0
+# Hard cap on _await_assignment so a task whose lobby crashed (or whose
+# reservation got swept upstream) self-terminates instead of polling forever.
+const ASSIGNMENT_WAIT_MAX_SECS := 10 * 60
+# Once bootstrapped, retire the task if no peers have been connected for this
+# long. Spec §16 keeps players in the match record on disconnect; this only
+# retires the *server* once nobody's there to listen.
+const ABANDONED_GAME_GRACE_SECS := 5 * 60
+const ABANDONED_CHECK_INTERVAL := 30.0
 
 var _health_tcp: TCPServer = null
 var _server_game: ServerGame = null
@@ -29,6 +37,7 @@ var _shutting_down: bool = false
 # Persisted on the assignment so /teardown can find them at game-end.
 var _listener_arn: String = ""
 var _tg_arn: String = ""
+var _last_connected_unix: int = 0
 
 
 func _ready() -> void:
@@ -61,6 +70,7 @@ func _ready() -> void:
 			get_tree().quit(1)
 			return
 		_server_game.finished.connect(_on_game_finished)
+		_start_abandoned_watchdog()
 		return
 
 	# Cloud path: wait for the lobby to push the Assignment.
@@ -69,7 +79,12 @@ func _ready() -> void:
 
 func _await_assignment() -> void:
 	print("[Game] Waiting for assignment push from lobby...")
+	var deadline := int(Time.get_unix_time_from_system()) + ASSIGNMENT_WAIT_MAX_SECS
 	while not _shutting_down:
+		if int(Time.get_unix_time_from_system()) >= deadline:
+			push_warning("[Game] No assignment within %ds; self-terminating" % ASSIGNMENT_WAIT_MAX_SECS)
+			get_tree().quit(0)
+			return
 		var r: Dictionary = await SidecarClient.get_json(self, "/assignment", 5.0)
 		if r.get("ok", false) and typeof(r.get("body")) == TYPE_DICTIONARY:
 			var assignment: Dictionary = r["body"]
@@ -77,6 +92,7 @@ func _await_assignment() -> void:
 				get_tree().quit(1)
 				return
 			_server_game.finished.connect(_on_game_finished)
+			_start_abandoned_watchdog()
 			return
 		await get_tree().create_timer(ASSIGNMENT_POLL_SECONDS).timeout
 
@@ -258,3 +274,30 @@ func _teardown() -> void:
 	var result: Dictionary = await SidecarClient.post_json(self, "/teardown", payload, 30.0)
 	if not result.get("ok", false):
 		push_warning("[Game] /teardown failed: %s" % str(result.get("error", "")))
+
+
+func _start_abandoned_watchdog() -> void:
+	_last_connected_unix = int(Time.get_unix_time_from_system())
+	var t := Timer.new()
+	t.wait_time = ABANDONED_CHECK_INTERVAL
+	t.autostart = true
+	t.timeout.connect(_check_abandoned)
+	add_child(t)
+
+
+func _check_abandoned() -> void:
+	if _shutting_down or _server_game == null:
+		return
+	if _server_game.game.status == Const.STATUS_FINISHED:
+		return
+	if _server_game.connected_peers.size() > 0:
+		_last_connected_unix = int(Time.get_unix_time_from_system())
+		return
+	var idle: int = int(Time.get_unix_time_from_system()) - _last_connected_unix
+	if idle < ABANDONED_GAME_GRACE_SECS:
+		return
+	push_warning("[Game] No peers for %ds; aborting match" % idle)
+	_shutting_down = true
+	await _upload_replay()
+	await _teardown()
+	get_tree().quit(0)
