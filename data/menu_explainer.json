@@ -1,0 +1,18 @@
+{
+  "key": "menu_explainer",
+  "display_name": "How it works",
+  "nodes": [
+    {"id": "a", "x": -200, "y": -120, "is_short": true, "is_medium": false, "is_long": true},
+    {"id": "b", "x":  200, "y": -120, "is_short": true, "is_medium": true,  "is_long": true},
+    {"id": "c", "x":  200, "y":  100, "is_short": true, "is_medium": true,  "is_long": false},
+    {"id": "d", "x":    0, "y":  200, "is_short": true, "is_medium": false, "is_long": false},
+    {"id": "e", "x": -200, "y":  100, "is_short": true, "is_medium": false, "is_long": false}
+  ],
+  "edges": [
+    {"a": "a", "b": "b", "is_bezier": false, "control_points": []},
+    {"a": "b", "b": "c", "is_bezier": false, "control_points": []},
+    {"a": "c", "b": "d", "is_bezier": false, "control_points": []},
+    {"a": "d", "b": "e", "is_bezier": false, "control_points": []},
+    {"a": "e", "b": "a", "is_bezier": false, "control_points": []}
+  ]
+}

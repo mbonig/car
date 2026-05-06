@@ -1,6 +1,7 @@
-[gd_scene load_steps=2 format=3 uid="uid://bmenu1mainmenuv1"]
+[gd_scene load_steps=3 format=3 uid="uid://bmenu1mainmenuv1"]
 
 [ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="1_mm"]
+[ext_resource type="PackedScene" uid="uid://b0xkmvw6mapvw" path="res://scenes/game/map_view.tscn" id="2_mv"]
 
 [node name="MainMenu" type="Control"]
 anchor_right = 1.0
@@ -16,46 +17,137 @@ color = Color(0.07, 0.07, 0.12, 1)
 anchor_right = 1.0
 anchor_bottom = 1.0
 
-[node name="VBox" type="VBoxContainer" parent="Center"]
+[node name="Cols" type="HBoxContainer" parent="Center"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 32
 
-[node name="Title" type="Label" parent="Center/VBox"]
+[node name="Explainer" type="VBoxContainer" parent="Center/Cols"]
+layout_mode = 2
+custom_minimum_size = Vector2(520, 0)
+theme_override_constants/separation = 14
+
+[node name="Title" type="Label" parent="Center/Cols/Explainer"]
 layout_mode = 2
 text = "Cops & Robbers"
+theme_override_font_sizes/font_size = 32
 horizontal_alignment = 1
 
-[node name="Name" type="Label" parent="Center/VBox"]
+[node name="Description" type="RichTextLabel" parent="Center/Cols/Explainer"]
+layout_mode = 2
+custom_minimum_size = Vector2(480, 0)
+bbcode_enabled = true
+fit_content = true
+scroll_active = false
+text = "Asymmetric, hidden-information board game on a graph of nodes.
+
+[b]One player is the Robber[/b], hidden on the run. Everyone else plays [b]Cops[/b] chasing them.
+
+Each turn you move along one edge to an adjacent node. Cops only see the [b]color[/b] of the edge the Robber used — short, medium, or long — and use that trail to triangulate.
+
+Cops win by landing on the Robber's node. The Robber wins by surviving 15 rounds."
+
+[node name="MapPreview" type="SubViewportContainer" parent="Center/Cols/Explainer"]
+layout_mode = 2
+custom_minimum_size = Vector2(480, 260)
+mouse_filter = 2
+stretch = true
+
+[node name="SubViewport" type="SubViewport" parent="Center/Cols/Explainer/MapPreview"]
+handle_input_locally = false
+size = Vector2i(480, 260)
+disable_3d = true
+transparent_bg = true
+gui_disable_input = true
+render_target_update_mode = 4
+
+[node name="MapView" parent="Center/Cols/Explainer/MapPreview/SubViewport" instance=ExtResource("2_mv")]
+allow_canvas_click = false
+allow_node_drag = false
+show_background = false
+
+[node name="Legend" type="HBoxContainer" parent="Center/Cols/Explainer"]
+layout_mode = 2
+alignment = 1
+theme_override_constants/separation = 18
+
+[node name="LongItem" type="HBoxContainer" parent="Center/Cols/Explainer/Legend"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Swatch" type="ColorRect" parent="Center/Cols/Explainer/Legend/LongItem"]
+layout_mode = 2
+custom_minimum_size = Vector2(14, 14)
+size_flags_vertical = 4
+color = Color(0.905882, 0.298039, 0.235294, 1)
+
+[node name="Label" type="Label" parent="Center/Cols/Explainer/Legend/LongItem"]
+layout_mode = 2
+text = "Long"
+
+[node name="MediumItem" type="HBoxContainer" parent="Center/Cols/Explainer/Legend"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Swatch" type="ColorRect" parent="Center/Cols/Explainer/Legend/MediumItem"]
+layout_mode = 2
+custom_minimum_size = Vector2(14, 14)
+size_flags_vertical = 4
+color = Color(0.952941, 0.611765, 0.070588, 1)
+
+[node name="Label" type="Label" parent="Center/Cols/Explainer/Legend/MediumItem"]
+layout_mode = 2
+text = "Medium"
+
+[node name="ShortItem" type="HBoxContainer" parent="Center/Cols/Explainer/Legend"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Swatch" type="ColorRect" parent="Center/Cols/Explainer/Legend/ShortItem"]
+layout_mode = 2
+custom_minimum_size = Vector2(14, 14)
+size_flags_vertical = 4
+color = Color(0.180392, 0.8, 0.443137, 1)
+
+[node name="Label" type="Label" parent="Center/Cols/Explainer/Legend/ShortItem"]
+layout_mode = 2
+text = "Short"
+
+[node name="Actions" type="VBoxContainer" parent="Center/Cols"]
+layout_mode = 2
+theme_override_constants/separation = 12
+size_flags_vertical = 4
+
+[node name="Name" type="Label" parent="Center/Cols/Actions"]
 layout_mode = 2
 text = "You: ?"
 horizontal_alignment = 1
 
-[node name="Host" type="LineEdit" parent="Center/VBox"]
+[node name="Host" type="LineEdit" parent="Center/Cols/Actions"]
 layout_mode = 2
 custom_minimum_size = Vector2(320, 0)
 placeholder_text = "host:port"
 
-[node name="OnlineBtn" type="Button" parent="Center/VBox"]
+[node name="OnlineBtn" type="Button" parent="Center/Cols/Actions"]
 layout_mode = 2
 text = "Multiplayer"
 custom_minimum_size = Vector2(320, 0)
 
-[node name="QuickBtn" type="Button" parent="Center/VBox"]
+[node name="QuickBtn" type="Button" parent="Center/Cols/Actions"]
 layout_mode = 2
 text = "Local Game"
 custom_minimum_size = Vector2(320, 0)
 
-[node name="EditorBtn" type="Button" parent="Center/VBox"]
+[node name="EditorBtn" type="Button" parent="Center/Cols/Actions"]
 layout_mode = 2
 text = "Map Editor"
 custom_minimum_size = Vector2(320, 0)
 
-[node name="QuitBtn" type="Button" parent="Center/VBox"]
+[node name="QuitBtn" type="Button" parent="Center/Cols/Actions"]
 layout_mode = 2
 text = "Quit"
 custom_minimum_size = Vector2(320, 0)
 
-[node name="Status" type="Label" parent="Center/VBox"]
+[node name="Status" type="Label" parent="Center/Cols/Actions"]
 layout_mode = 2
 text = ""
 horizontal_alignment = 1
