@@ -26,21 +26,25 @@ layout_mode = 2
 theme_override_constants/separation = 4
 
 [node name="SelectBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+theme_type_variation = &"Toggle"
 layout_mode = 2
 text = "Select (1)"
 toggle_mode = true
 
 [node name="PlaceBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+theme_type_variation = &"Toggle"
 layout_mode = 2
 text = "Place Node (2)"
 toggle_mode = true
 
 [node name="ConnectBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+theme_type_variation = &"Toggle"
 layout_mode = 2
 text = "Connect (3)"
 toggle_mode = true
 
 [node name="BackgroundBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+theme_type_variation = &"Toggle"
 layout_mode = 2
 text = "Background (4)"
 toggle_mode = true
@@ -57,6 +61,7 @@ layout_mode = 2
 text = "Open"
 
 [node name="SaveBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+theme_type_variation = &"Primary"
 layout_mode = 2
 text = "Save"
 
@@ -75,11 +80,13 @@ text = "Redo"
 layout_mode = 2
 
 [node name="ToolLabel" type="Label" parent="UI/Toolbar/Margin/HBox"]
+theme_type_variation = &"BodySM"
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Tool: Select"
 
 [node name="BackBtn" type="Button" parent="UI/Toolbar/Margin/HBox"]
+theme_type_variation = &"Ghost"
 layout_mode = 2
 text = "Back to Menu"
 

@@ -10,26 +10,37 @@ script = ExtResource("1_up")
 [node name="Backdrop" type="ColorRect" parent="."]
 anchor_right = 1.0
 anchor_bottom = 1.0
-color = Color(0.07, 0.07, 0.12, 1)
+color = Color(0.961, 0.937, 0.894, 1)
 
 [node name="Center" type="CenterContainer" parent="."]
 anchor_right = 1.0
 anchor_bottom = 1.0
 
-[node name="VBox" type="VBoxContainer" parent="Center"]
-layout_mode = 2
-theme_override_constants/separation = 12
+[node name="Card" type="PanelContainer" parent="Center"]
+theme_type_variation = &"Card"
+custom_minimum_size = Vector2(420, 0)
 
-[node name="Title" type="Label" parent="Center/VBox"]
+[node name="VBox" type="VBoxContainer" parent="Center/Card"]
 layout_mode = 2
-text = "Enter a display name"
+theme_override_constants/separation = 16
+
+[node name="Title" type="Label" parent="Center/Card/VBox"]
+theme_type_variation = &"DisplayLG"
+layout_mode = 2
+text = "Cops & Robbers"
 horizontal_alignment = 1
 
-[node name="Input" type="LineEdit" parent="Center/VBox"]
+[node name="Subtitle" type="Label" parent="Center/Card/VBox"]
+theme_type_variation = &"BodySM"
 layout_mode = 2
-custom_minimum_size = Vector2(280, 0)
+text = "Pick a display name to play."
+horizontal_alignment = 1
+
+[node name="Input" type="LineEdit" parent="Center/Card/VBox"]
+layout_mode = 2
 placeholder_text = "Your name"
 
-[node name="Btn" type="Button" parent="Center/VBox"]
+[node name="Btn" type="Button" parent="Center/Card/VBox"]
+theme_type_variation = &"Primary"
 layout_mode = 2
 text = "Continue"

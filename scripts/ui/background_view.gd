@@ -94,11 +94,33 @@ func corner_position(idx: int) -> Vector2:
 
 func _draw() -> void:
 	if not has_image():
+		_draw_dot_grid()
 		return
 	draw_texture_rect(_tex, Rect2(_pos, _size), false)
 	if _handles_visible:
-		draw_rect(Rect2(_pos, _size), Color(1.0, 0.92, 0.2, 0.55), false, 2.0)
+		var halo := Palette.ACCENT_BLUE
+		halo.a = 0.55
+		draw_rect(Rect2(_pos, _size), halo, false, 2.0)
 		for i in 4:
 			var p: Vector2 = corner_position(i)
-			draw_circle(p, HANDLE_RADIUS, Color(1.0, 0.85, 0.1, 0.95))
-			draw_arc(p, HANDLE_RADIUS + 1.5, 0, TAU, 24, Color(0.12, 0.12, 0.12), 2.0)
+			draw_circle(p, HANDLE_RADIUS, Palette.ACCENT_BLUE)
+			draw_arc(p, HANDLE_RADIUS + 1.5, 0, TAU, 24, Palette.INK, 2.0)
+
+
+# Faint cream-on-cream playmat grid covering a generous extent around origin.
+# Renders only when no map background image is set, so editor backgrounds
+# stay untouched.
+const _GRID_SPACING: float = 64.0
+const _GRID_DOT_RADIUS: float = 1.5
+const _GRID_EXTENT: float = 4000.0
+
+
+func _draw_dot_grid() -> void:
+	var dot_color: Color = Palette.BG.darkened(0.04)
+	var x: float = -_GRID_EXTENT
+	while x <= _GRID_EXTENT:
+		var y: float = -_GRID_EXTENT
+		while y <= _GRID_EXTENT:
+			draw_circle(Vector2(x, y), _GRID_DOT_RADIUS, dot_color)
+			y += _GRID_SPACING
+		x += _GRID_SPACING

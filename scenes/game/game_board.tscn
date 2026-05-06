@@ -24,21 +24,29 @@ mouse_filter = 1
 [node name="Backdrop" type="ColorRect" parent="UI/PassOverlay"]
 anchor_right = 1.0
 anchor_bottom = 1.0
-color = Color(0, 0, 0, 0.95)
+color = Color(0.106, 0.122, 0.165, 0.8)
 
 [node name="Center" type="CenterContainer" parent="UI/PassOverlay"]
 anchor_right = 1.0
 anchor_bottom = 1.0
 
-[node name="VBox" type="VBoxContainer" parent="UI/PassOverlay/Center"]
+[node name="Card" type="PanelContainer" parent="UI/PassOverlay/Center"]
+theme_type_variation = &"Elevated"
+layout_mode = 2
+custom_minimum_size = Vector2(480, 0)
+
+[node name="VBox" type="VBoxContainer" parent="UI/PassOverlay/Center/Card"]
 layout_mode = 2
 theme_override_constants/separation = 24
 
-[node name="Label" type="Label" parent="UI/PassOverlay/Center/VBox"]
+[node name="Label" type="Label" parent="UI/PassOverlay/Center/Card/VBox"]
+theme_type_variation = &"DisplayLG"
 layout_mode = 2
 text = "Pass device to ..."
 horizontal_alignment = 1
 
-[node name="Btn" type="Button" parent="UI/PassOverlay/Center/VBox"]
+[node name="Btn" type="Button" parent="UI/PassOverlay/Center/Card/VBox"]
+theme_type_variation = &"Primary"
 layout_mode = 2
+custom_minimum_size = Vector2(0, 56)
 text = "Tap to begin"

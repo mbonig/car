@@ -18,6 +18,9 @@ network/server_port=24565
 [autoload]
 
 Const="*res://scripts/const.gd"
+Palette="*res://scripts/ui/palette.gd"
+AppTheme="*res://scripts/ui/app_theme.gd"
+Transitions="*res://scripts/ui/transitions.gd"
 Username="*res://scripts/username.gd"
 Net="*res://scripts/net/net.gd"
 ServerLobby="*res://scripts/net/server_lobby.gd"
@@ -41,3 +44,4 @@ window/stretch/aspect="expand"
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
+environment/defaults/default_clear_color=Color(0.961, 0.937, 0.894, 1)

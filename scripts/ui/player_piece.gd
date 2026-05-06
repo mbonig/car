@@ -120,12 +120,19 @@ static func _polyline_at(pts: PackedVector2Array, t: float) -> Vector2:
 func _draw() -> void:
 	if not _show:
 		return
-	# Outer dark ring then filled disk.
-	draw_circle(Vector2.ZERO, _radius + 2.0, Color(0, 0, 0, 0.8))
+	# Tinted shadow underneath (offset down). Color-coded so multi-piece nodes
+	# stay distinct without going skeumorphic.
+	var shadow_color := color.darkened(0.45)
+	shadow_color.a = 0.30
+	draw_circle(Vector2(0, 4), _radius, shadow_color)
+	# Colored disc.
 	draw_circle(Vector2.ZERO, _radius, color)
-	# Label, sized to the piece.
+	# Crisp white border so the disc reads on cream and overlapping nodes.
+	draw_arc(Vector2.ZERO, _radius - 1.0, 0, TAU, 48, Palette.PANEL, 2.0)
+	# Label, sized to the piece. Pick contrast based on disc luminance.
 	if _label != "":
-		var font: Font = ThemeDB.fallback_font
+		var ink: Color = Palette.contrast_ink(color)
+		var font: Font = AppTheme.fraunces_semibold if AppTheme != null and AppTheme.fraunces_semibold != null else ThemeDB.fallback_font
 		var fsize: int = max(12, int(_radius * 0.85))
 		var text_w: float = font.get_string_size(_label, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize).x
-		draw_string(font, Vector2(-text_w / 2.0, fsize * 0.35), _label, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize, Color.BLACK)
+		draw_string(font, Vector2(-text_w / 2.0, fsize * 0.35), _label, HORIZONTAL_ALIGNMENT_CENTER, -1, fsize, ink)

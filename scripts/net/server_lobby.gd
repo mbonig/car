@@ -246,18 +246,34 @@ func handle_add_bot(peer_id: int, game_id: String) -> void:
 	sg.add_player(bot)
 
 
-func handle_remove_bot(peer_id: int, game_id: String, bot_name: String) -> void:
+func handle_remove_player(peer_id: int, game_id: String, player_name: String) -> void:
 	if not games.has(game_id):
 		return
 	var sg: ServerGame = games[game_id]
 	var username: String = peer_to_username.get(peer_id, "")
 	if username != sg.game.creator:
-		_err(peer_id, "not_creator", "")
+		_err(peer_id, "not_creator", "Only the creator can remove players")
 		return
-	var p: GamePlayer = sg.get_player(bot_name)
-	if p == null or not p.is_bot:
+	if sg.game.status != Const.STATUS_WAITING_ROOM:
+		_err(peer_id, "not_waiting_room", "Cannot remove players after start")
 		return
-	sg.remove_player(bot_name)
+	if player_name == sg.game.creator:
+		_err(peer_id, "cannot_remove_creator", "The creator cannot be removed")
+		return
+	var p: GamePlayer = sg.get_player(player_name)
+	if p == null:
+		return
+	var was_bot: bool = p.is_bot
+	sg.remove_player(player_name)
+	if not was_bot:
+		# Tell the kicked client to bail back to the lobby, then drop their
+		# peer subscription so they stop receiving voice/state broadcasts.
+		var kicked_peer: int = username_to_peer.get(player_name, 0)
+		if kicked_peer != 0:
+			Net.kicked_from_game.rpc_id(kicked_peer, game_id)
+			sg.unregister_peer(kicked_peer)
+		if game_player_tokens.has(game_id):
+			(game_player_tokens[game_id] as Dictionary).erase(player_name)
 
 
 func handle_leave_game(peer_id: int, game_id: String) -> void:

@@ -21,11 +21,11 @@ signal pressed(player_name: String)
 enum State { IDLE, SPEAKING, SELF_MUTED, LOCAL_MUTED, BOT }
 
 const SIZE := Vector2(20, 20)
-const COLOR_IDLE := Color(0.85, 0.85, 0.85)
-const COLOR_SPEAKING := Color(0.95, 0.25, 0.25)
-const COLOR_SELF_MUTED := Color(0.45, 0.45, 0.45)
-const COLOR_LOCAL_MUTED := Color(0.95, 0.55, 0.15)
-const COLOR_BOT := Color(0.35, 0.35, 0.35, 0.6)
+const COLOR_IDLE := Color(0.353, 0.376, 0.447)         # ink_muted
+const COLOR_SPEAKING := Color(0.902, 0.224, 0.275)     # robber red
+const COLOR_SELF_MUTED := Color(0.247, 0.267, 0.325)   # ink darkened
+const COLOR_LOCAL_MUTED := Color(0.957, 0.694, 0.165)  # cop_amber
+const COLOR_BOT := Color(0.353, 0.376, 0.447, 0.5)     # ink_muted faded
 
 @export var player_name: String = ""
 @export var is_bot: bool = false

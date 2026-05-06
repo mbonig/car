@@ -10,17 +10,18 @@ script = ExtResource("1_lobby")
 [node name="Backdrop" type="ColorRect" parent="."]
 anchor_right = 1.0
 anchor_bottom = 1.0
-color = Color(0.07, 0.07, 0.12, 1)
+color = Color(0.961, 0.937, 0.894, 1)
 
 [node name="Panel" type="PanelContainer" parent="."]
+theme_type_variation = &"Card"
 anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -300.0
-offset_top = -220.0
+offset_top = -240.0
 offset_right = 300.0
-offset_bottom = 220.0
+offset_bottom = 240.0
 
 [node name="Margin" type="MarginContainer" parent="Panel"]
 layout_mode = 2
@@ -34,10 +35,12 @@ layout_mode = 2
 theme_override_constants/separation = 8
 
 [node name="Title" type="Label" parent="Panel/Margin/VBox"]
+theme_type_variation = &"DisplayLG"
 layout_mode = 2
-text = "Lobby — Open Games"
+text = "Lobby"
 
 [node name="Status" type="Label" parent="Panel/Margin/VBox"]
+theme_type_variation = &"BodySM"
 layout_mode = 2
 text = ""
 
@@ -69,6 +72,7 @@ layout_mode = 2
 theme_override_constants/separation = 8
 
 [node name="CreateBtn" type="Button" parent="Panel/Margin/VBox/Bottom"]
+theme_type_variation = &"Primary"
 layout_mode = 2
 text = "Create Game"
 
@@ -77,6 +81,7 @@ layout_mode = 2
 text = "Refresh"
 
 [node name="BackBtn" type="Button" parent="Panel/Margin/VBox/Bottom"]
+theme_type_variation = &"Ghost"
 layout_mode = 2
 text = "Disconnect"
 

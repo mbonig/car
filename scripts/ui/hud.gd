@@ -16,9 +16,14 @@ signal player_name_hovered(name: String, is_hovered: bool)
 @onready var _strip: MoveLogStrip = $Bottom/Margin/Strip
 
 var _deadline_unix_ms: int = 0
+var _flashing: bool = false
+var _pulse_tween: Tween = null
 
 
 func _ready() -> void:
+	theme = AppTheme.BOARD
+	_round_label.theme_type_variation = &"Mono"
+	_timer_label.theme_type_variation = &"Mono"
 	_strip.exposed_chip_clicked.connect(func(id): exposed_chip_clicked.emit(id))
 	_strip.exposed_chip_hovered.connect(func(id, on): exposed_chip_hovered.emit(id, on))
 	set_process(true)
@@ -28,28 +33,29 @@ func update_state(game: GameRecord, local_player: String) -> void:
 	_round_label.text = "Round %d / %d" % [max(0, game.round), Const.MAX_ROUNDS]
 	if game.status == Const.STATUS_FINISHED:
 		_turn_label.text = "Game over — winner: %s" % game.winner
+		_turn_label.add_theme_color_override("font_color", Palette.INK_MUTED)
 	elif game.current_turn == local_player:
 		_turn_label.text = "Your turn"
-		_turn_label.add_theme_color_override("font_color", Color.YELLOW)
+		_turn_label.add_theme_color_override("font_color", Palette.ACCENT_BLUE)
 	else:
 		_turn_label.text = "Waiting on %s" % game.current_turn
-		_turn_label.add_theme_color_override("font_color", Color.WHITE)
+		_turn_label.add_theme_color_override("font_color", Palette.INK_MUTED)
 
 	for c in _cops_box.get_children():
 		c.queue_free()
 	for i in game.cops.size():
 		var name: String = game.cops[i]
 		var is_bot: bool = _is_bot(game, name)
-		_cops_box.add_child(_make_row(name, Const.cop_color(i), is_bot))
+		_cops_box.add_child(_make_row(name, Palette.cop_color(i), is_bot))
 
 	for c in _robber_box.get_children():
 		c.queue_free()
 	if game.robber != "":
 		var prefix := Label.new()
 		prefix.text = "Robber: "
-		prefix.add_theme_color_override("font_color", Const.ROBBER_COLOR)
+		prefix.add_theme_color_override("font_color", Palette.ROBBER)
 		_robber_box.add_child(prefix)
-		_robber_box.add_child(_make_row(game.robber, Const.ROBBER_COLOR, _is_bot(game, game.robber)))
+		_robber_box.add_child(_make_row(game.robber, Palette.ROBBER, _is_bot(game, game.robber)))
 
 	_strip.set_entries(game.robber_moves)
 
@@ -84,6 +90,7 @@ func set_turn_deadline(deadline_unix_ms: int) -> void:
 func clear_timer() -> void:
 	_deadline_unix_ms = 0
 	_timer_label.text = ""
+	_stop_flash()
 
 
 func _process(_dt: float) -> void:
@@ -92,8 +99,34 @@ func _process(_dt: float) -> void:
 	var now_ms: int = int(Time.get_unix_time_from_system() * 1000.0)
 	var remaining_s: float = max(0.0, (_deadline_unix_ms - now_ms) / 1000.0)
 	_timer_label.text = "%0.0f s" % remaining_s
-	if remaining_s <= Const.TURN_FLASH_SECONDS:
-		var pulse: float = 0.5 + 0.5 * sin(Time.get_ticks_msec() / 100.0)
-		_timer_label.add_theme_color_override("font_color", Color(1, 0.3, 0.3, pulse))
+	if remaining_s <= Const.TURN_FLASH_SECONDS and remaining_s > 0.0:
+		_start_flash()
 	else:
-		_timer_label.add_theme_color_override("font_color", Color.WHITE)
+		_stop_flash()
+
+
+func _start_flash() -> void:
+	if _flashing:
+		return
+	_flashing = true
+	_timer_label.pivot_offset = _timer_label.size / 2.0
+	_pulse_tween = create_tween().set_loops().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_pulse_tween.tween_property(_timer_label, "scale", Vector2(1.08, 1.08), 0.6)
+	_pulse_tween.parallel().tween_method(_pulse_color, 0.0, 1.0, 0.6)
+	_pulse_tween.tween_property(_timer_label, "scale", Vector2(1.0, 1.0), 0.6)
+	_pulse_tween.parallel().tween_method(_pulse_color, 1.0, 0.0, 0.6)
+
+
+func _pulse_color(t: float) -> void:
+	_timer_label.add_theme_color_override("font_color", Palette.INK.lerp(Palette.ROBBER, t))
+
+
+func _stop_flash() -> void:
+	if not _flashing:
+		return
+	_flashing = false
+	if _pulse_tween != null and _pulse_tween.is_valid():
+		_pulse_tween.kill()
+	_pulse_tween = null
+	_timer_label.scale = Vector2.ONE
+	_timer_label.remove_theme_color_override("font_color")

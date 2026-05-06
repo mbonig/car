@@ -38,6 +38,9 @@ var _current_path: String = ""
 
 
 func _ready() -> void:
+	$UI/Toolbar.theme = AppTheme.MAIN
+	_inspector.theme = AppTheme.MAIN
+	ButtonFx.attach_recursive($UI/Toolbar)
 	_state = EditorState.new()
 	_state.map.key = "untitled"
 	_state.map.display_name = "Untitled Map"
@@ -64,7 +67,7 @@ func _ready() -> void:
 	_undo_btn.pressed.connect(_on_undo)
 	_redo_btn.pressed.connect(_on_redo)
 	_back_btn.pressed.connect(func():
-		get_tree().change_scene_to_file("res://scenes/menu/main_menu.tscn"))
+		Transitions.go("res://scenes/menu/main_menu.tscn"))
 
 	_set_tool(Tool.SELECT)
 	_refresh_inspector()

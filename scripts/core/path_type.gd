@@ -17,9 +17,9 @@ static func classify(prev: MapNode, next: MapNode) -> String:
 
 static func color_for(path_type: String) -> Color:
 	match path_type:
-		Const.PATH_LONG: return Const.LONG_LINE_COLOR
-		Const.PATH_MEDIUM: return Const.MEDIUM_LINE_COLOR
-		_: return Const.SHORT_LINE_COLOR
+		Const.PATH_LONG: return Palette.PATH_LONG
+		Const.PATH_MEDIUM: return Palette.PATH_MEDIUM
+		_: return Palette.PATH_SHORT
 
 
 static func short_label(path_type: String) -> String:

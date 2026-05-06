@@ -16,8 +16,8 @@ signal replay_requested(game_id: String)
 @onready var _hud: HUD = $UI/HUD
 @onready var _winner_overlay: WinnerOverlay = $UI/WinnerOverlay
 @onready var _pass_overlay: Control = $UI/PassOverlay
-@onready var _pass_label: Label = $UI/PassOverlay/Center/VBox/Label
-@onready var _pass_btn: Button = $UI/PassOverlay/Center/VBox/Btn
+@onready var _pass_label: Label = $UI/PassOverlay/Center/Card/VBox/Label
+@onready var _pass_btn: Button = $UI/PassOverlay/Center/Card/VBox/Btn
 
 const PlayerPieceScene := preload("res://scenes/game/player_piece.tscn")
 const HighlighterScene := preload("res://scenes/game/highlighter.tscn")
@@ -46,6 +46,8 @@ var _cursor_overridden: bool = false
 
 
 func _ready() -> void:
+	_pass_overlay.theme = AppTheme.MAIN
+	ButtonFx.attach_recursive($UI)
 	set_process(true)
 	_winner_overlay.close_requested.connect(_on_back)
 	_winner_overlay.replay_requested.connect(_on_replay)
@@ -349,10 +351,10 @@ func _redraw_pieces(player_dicts: Array, g: GameRecord) -> void:
 
 static func _color_for(username: String, g: GameRecord) -> Color:
 	if username == g.robber:
-		return Const.ROBBER_COLOR
+		return Palette.ROBBER
 	for i in g.cops.size():
 		if g.cops[i] == username:
-			return Const.cop_color(i)
+			return Palette.cop_color(i)
 	return Color.WHITE
 
 
@@ -401,8 +403,22 @@ func _on_move_resolved(username: String, _prev: String, _target: String, _is_rob
 		return
 	_clear_pieces()
 	_pass_label.text = "Pass device to %s" % next_player
-	_pass_overlay.visible = true
 	_pass_btn.text = "Tap to begin %s's turn" % next_player
+	_show_pass_overlay()
+
+
+func _show_pass_overlay() -> void:
+	var card: PanelContainer = $UI/PassOverlay/Center/Card
+	var backdrop: ColorRect = $UI/PassOverlay/Backdrop
+	_pass_overlay.visible = true
+	card.pivot_offset = card.size / 2.0
+	card.scale = Vector2(0.92, 0.92)
+	card.modulate.a = 0.0
+	backdrop.modulate.a = 0.0
+	var t: Tween = create_tween().set_parallel(true)
+	t.tween_property(backdrop, "modulate:a", 1.0, 0.18).set_trans(Tween.TRANS_SINE)
+	t.tween_property(card, "modulate:a", 1.0, 0.22).set_trans(Tween.TRANS_SINE)
+	t.tween_property(card, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _on_pass_acknowledged() -> void:

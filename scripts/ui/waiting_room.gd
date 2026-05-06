@@ -23,6 +23,8 @@ var _status_owned_by_warm: bool = true
 
 
 func _ready() -> void:
+	theme = AppTheme.MAIN
+	ButtonFx.attach_recursive(self)
 	_title.text = "Waiting Room — invite code: %s" % game_id
 	_add_bot_btn.pressed.connect(_on_add_bot)
 	_start_btn.pressed.connect(_on_start)
@@ -36,6 +38,7 @@ func _ready() -> void:
 	ClientNet.report_ack_signal.connect(_on_report_ack)
 	ClientNet.warm_status_signal.connect(_on_warm_status)
 	ClientNet.connection_state_changed.connect(_on_connection_state)
+	ClientNet.kicked_from_game_signal.connect(_on_kicked_from_game)
 	# Pull cached state if it's already arrived.
 	if ClientNet.games.has(game_id):
 		_game = ClientNet.games[game_id]
@@ -68,20 +71,23 @@ func _refresh() -> void:
 	for child in _list.get_children():
 		child.queue_free()
 	var creator: String = _game.get("creator", "")
-	var on_name_click := func(n: String):
-		_open_report_modal(n)
-	for name in _players:
-		var p: Dictionary = _players[name]
-		var is_bot: bool = bool(p.get("is_bot", false))
-		# Plain neutral background — waiting room has no per-player color yet.
-		var row: HBoxContainer = PlayerRow.build(name, is_bot, Color(0.25, 0.30, 0.40), creator, on_name_click)
-		_list.add_child(row)
-	_balance.text = Const.balance_hint(_players.size())
 	# Only the creator can start / add bots; start additionally gates on the
 	# warm game server being reserved and ready, and on the client still
 	# being connected to the lobby (so a dropped link doesn't let the
 	# creator fire a start RPC into the void).
-	var is_creator: bool = (Username.username == _game.get("creator", ""))
+	var is_creator: bool = (Username.username == creator)
+	var on_name_click := func(n: String):
+		_open_report_modal(n)
+	var on_remove_click := func(n: String):
+		ClientNet.send_remove_player(game_id, n)
+	for name in _players:
+		var p: Dictionary = _players[name]
+		var is_bot: bool = bool(p.get("is_bot", false))
+		var on_remove: Callable = on_remove_click if (is_creator and name != creator) else Callable()
+		# Plain neutral background — waiting room has no per-player color yet.
+		var row: HBoxContainer = PlayerRow.build(name, is_bot, Color(0.25, 0.30, 0.40), creator, on_name_click, on_remove)
+		_list.add_child(row)
+	_balance.text = Const.balance_hint(_players.size())
 	_add_bot_btn.disabled = not is_creator
 	_start_btn.disabled = (not is_creator) or (_players.size() < Const.MIN_PLAYERS) or (_warm_state != "ready") or (not ClientNet.connected)
 	# Surface the connection status when the server isn't ready yet. The
@@ -120,6 +126,12 @@ func _on_connection_state(_state: String) -> void:
 	_refresh()
 
 
+func _on_kicked_from_game(g_id: String) -> void:
+	if g_id != game_id:
+		return
+	Transitions.go("res://scenes/lobby/lobby.tscn")
+
+
 func _on_add_bot() -> void:
 	ClientNet.send_add_bot(game_id)
 
@@ -130,7 +142,7 @@ func _on_start() -> void:
 
 func _on_leave() -> void:
 	ClientNet.send_leave_game(game_id)
-	get_tree().change_scene_to_file("res://scenes/lobby/lobby.tscn")
+	Transitions.go("res://scenes/lobby/lobby.tscn")
 
 
 func _on_game_updated(g_id: String, data: Dictionary) -> void:

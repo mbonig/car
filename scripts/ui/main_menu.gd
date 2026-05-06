@@ -3,25 +3,27 @@ class_name MainMenu extends Control
 const SAMPLE_MAP_PATH := "res://data/maps/map_01.json"
 const EXPLAINER_MAP_PATH := "res://data/menu_explainer.json"
 
-@onready var _online_btn: Button = $Center/Cols/Actions/OnlineBtn
-@onready var _quick_btn: Button = $Center/Cols/Actions/QuickBtn
-@onready var _editor_btn: Button = $Center/Cols/Actions/EditorBtn
-@onready var _quit_btn: Button = $Center/Cols/Actions/QuitBtn
-@onready var _name_label: Label = $Center/Cols/Actions/Name
-@onready var _host_input: LineEdit = $Center/Cols/Actions/Host
-@onready var _status: Label = $Center/Cols/Actions/Status
-@onready var _map_preview: SubViewportContainer = $Center/Cols/Explainer/MapPreview
-@onready var _preview_map_view: MapView = $Center/Cols/Explainer/MapPreview/SubViewport/MapView
-@onready var _legend: HBoxContainer = $Center/Cols/Explainer/Legend
-@onready var _legend_long: ColorRect = $Center/Cols/Explainer/Legend/LongItem/Swatch
-@onready var _legend_medium: ColorRect = $Center/Cols/Explainer/Legend/MediumItem/Swatch
-@onready var _legend_short: ColorRect = $Center/Cols/Explainer/Legend/ShortItem/Swatch
+@onready var _online_btn: Button = $Center/Cols/ActionsCard/Actions/OnlineBtn
+@onready var _quick_btn: Button = $Center/Cols/ActionsCard/Actions/QuickBtn
+@onready var _editor_btn: Button = $Center/Cols/ActionsCard/Actions/EditorBtn
+@onready var _quit_btn: Button = $Center/Cols/ActionsCard/Actions/QuitBtn
+@onready var _name_label: Label = $Center/Cols/ActionsCard/Actions/Name
+@onready var _host_input: LineEdit = $Center/Cols/ActionsCard/Actions/Host
+@onready var _status: Label = $Center/Cols/ActionsCard/Actions/Status
+@onready var _map_preview: SubViewportContainer = $Center/Cols/ExplainerCard/Explainer/MapPreview
+@onready var _preview_map_view: MapView = $Center/Cols/ExplainerCard/Explainer/MapPreview/SubViewport/MapView
+@onready var _legend: HBoxContainer = $Center/Cols/ExplainerCard/Explainer/Legend
+@onready var _legend_long: ColorRect = $Center/Cols/ExplainerCard/Explainer/Legend/LongItem/Swatch
+@onready var _legend_medium: ColorRect = $Center/Cols/ExplainerCard/Explainer/Legend/MediumItem/Swatch
+@onready var _legend_short: ColorRect = $Center/Cols/ExplainerCard/Explainer/Legend/ShortItem/Swatch
 
 var _connecting: bool = false
 var _name_edit: LineEdit = null
 
 
 func _ready() -> void:
+	theme = AppTheme.MAIN
+	ButtonFx.attach_recursive(self)
 	_online_btn.pressed.connect(_on_online)
 	_quick_btn.pressed.connect(_on_quick_game)
 	_editor_btn.pressed.connect(_on_open_editor)
@@ -45,9 +47,9 @@ func _ready() -> void:
 # If the map fails to load we hide the preview and legend entirely — the rest
 # of the menu must keep working.
 func _setup_explainer() -> void:
-	_legend_long.color = Const.LONG_LINE_COLOR
-	_legend_medium.color = Const.MEDIUM_LINE_COLOR
-	_legend_short.color = Const.SHORT_LINE_COLOR
+	_legend_long.color = Palette.PATH_LONG
+	_legend_medium.color = Palette.PATH_MEDIUM
+	_legend_short.color = Palette.PATH_SHORT
 	var m: GameMap = MapIO.load_json(EXPLAINER_MAP_PATH)
 	if m == null:
 		push_warning("MainMenu: failed to load %s" % EXPLAINER_MAP_PATH)
@@ -135,7 +137,7 @@ func _on_conn_state(state: String) -> void:
 
 func _on_hello_acked(_username: String) -> void:
 	_status.text = "Authenticated."
-	get_tree().change_scene_to_file("res://scenes/lobby/lobby.tscn")
+	Transitions.go("res://scenes/lobby/lobby.tscn")
 
 
 func _on_hello_rejected(reason: String) -> void:
@@ -145,7 +147,7 @@ func _on_hello_rejected(reason: String) -> void:
 
 
 func _on_open_editor() -> void:
-	get_tree().change_scene_to_file("res://scenes/editor/map_editor.tscn")
+	Transitions.go("res://scenes/editor/map_editor.tscn")
 
 
 func _on_quick_game() -> void:
@@ -168,7 +170,7 @@ func _on_quick_game() -> void:
 
 
 func _back_from_board() -> void:
-	get_tree().change_scene_to_file("res://scenes/menu/main_menu.tscn")
+	Transitions.go("res://scenes/menu/main_menu.tscn")
 
 
 static func _make_player(name: String) -> GamePlayer:

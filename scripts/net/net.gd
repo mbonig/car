@@ -58,9 +58,9 @@ func add_bot(game_id: String) -> void:
 
 
 @rpc("any_peer", "reliable")
-func remove_bot(game_id: String, bot_name: String) -> void:
+func remove_player(game_id: String, player_name: String) -> void:
 	if not multiplayer.is_server(): return
-	ServerLobby.handle_remove_bot(multiplayer.get_remote_sender_id(), game_id, bot_name)
+	ServerLobby.handle_remove_player(multiplayer.get_remote_sender_id(), game_id, player_name)
 
 
 @rpc("any_peer", "reliable")
@@ -151,6 +151,15 @@ func player_added(game_id: String, player: Dictionary) -> void:
 func player_removed(game_id: String, player_name: String) -> void:
 	if multiplayer.is_server(): return
 	ClientNet.on_player_removed(game_id, player_name)
+
+
+# Sent only to the kicked client so its UI can leave the waiting room.
+# Everyone else also gets player_removed; this is the additional one-shot
+# notice for the player being removed.
+@rpc("authority", "reliable")
+func kicked_from_game(game_id: String) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_kicked_from_game(game_id)
 
 
 @rpc("authority", "reliable")

@@ -7,8 +7,9 @@ class_name Highlighter extends Node2D
 
 const ARROW_LEN: float = 38.0
 const ARROW_WIDTH: float = 22.0
-const OUTLINE: float = 2.0
-const LABEL_FONT_SIZE: int = 16
+const OUTLINE: float = 2.5
+const SHADOW_OFFSET: Vector2 = Vector2(2, 4)
+const LABEL_FONT_SIZE: int = 14
 const LABEL_OFFSET: Vector2 = Vector2(6, 44)
 
 var _label: String = ""
@@ -40,11 +41,20 @@ func _draw() -> void:
 	var right := Vector2(ARROW_WIDTH, ARROW_LEN * 0.75)
 	var down := Vector2(ARROW_WIDTH * 0.45, ARROW_LEN)
 	var pts := PackedVector2Array([tip, right, down])
-	# Black outline first, then filled fill — drawn slightly larger by stroking.
+	# Drop shadow first, offset down-right.
+	var shadow := Palette.INK
+	shadow.a = 0.25
+	var shadow_pts := PackedVector2Array([
+		tip + SHADOW_OFFSET, right + SHADOW_OFFSET, down + SHADOW_OFFSET,
+	])
+	draw_colored_polygon(shadow_pts, shadow)
+	# Filled fill, then ink outline on top.
 	draw_colored_polygon(pts, _color)
-	draw_polyline(PackedVector2Array([tip, right, down, tip]), Color.BLACK, OUTLINE, true)
+	draw_polyline(PackedVector2Array([tip, right, down, tip]), Palette.INK, OUTLINE, true)
 	if _label != "":
-		var font: Font = ThemeDB.fallback_font
-		# Shadow for readability on light terrain.
-		draw_string(font, LABEL_OFFSET + Vector2(1, 1), _label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, Color(0, 0, 0, 0.85))
-		draw_string(font, LABEL_OFFSET, _label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, _color)
+		var font: Font = AppTheme.inter_semibold if AppTheme != null and AppTheme.inter_semibold != null else ThemeDB.fallback_font
+		# Ink stroke for readability on light colored fills.
+		for dx in [-1, 1]:
+			for dy in [-1, 1]:
+				draw_string(font, LABEL_OFFSET + Vector2(dx, dy), _label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, Palette.INK)
+		draw_string(font, LABEL_OFFSET, _label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, Palette.PANEL)

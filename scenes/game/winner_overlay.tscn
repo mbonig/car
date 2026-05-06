@@ -11,30 +11,44 @@ script = ExtResource("1_wo")
 [node name="Backdrop" type="ColorRect" parent="."]
 anchor_right = 1.0
 anchor_bottom = 1.0
-color = Color(0, 0, 0, 0.6)
+color = Color(0.106, 0.122, 0.165, 0.8)
 
 [node name="Center" type="CenterContainer" parent="."]
 anchor_right = 1.0
 anchor_bottom = 1.0
 
-[node name="VBox" type="VBoxContainer" parent="Center"]
+[node name="Card" type="PanelContainer" parent="Center"]
+theme_type_variation = &"Elevated"
 layout_mode = 2
-theme_override_constants/separation = 16
+custom_minimum_size = Vector2(560, 0)
 
-[node name="Label" type="Label" parent="Center/VBox"]
+[node name="VBox" type="VBoxContainer" parent="Center/Card"]
+layout_mode = 2
+theme_override_constants/separation = 24
+
+[node name="Headline" type="Label" parent="Center/Card/VBox"]
+theme_type_variation = &"DisplayXL"
 layout_mode = 2
 text = "Game Over"
 horizontal_alignment = 1
 
-[node name="HBox" type="HBoxContainer" parent="Center/VBox"]
+[node name="Label" type="Label" parent="Center/Card/VBox"]
+theme_type_variation = &"BodyLG"
+layout_mode = 2
+text = ""
+horizontal_alignment = 1
+
+[node name="HBox" type="HBoxContainer" parent="Center/Card/VBox"]
 layout_mode = 2
 alignment = 1
 theme_override_constants/separation = 12
 
-[node name="ReplayBtn" type="Button" parent="Center/VBox/HBox"]
+[node name="ReplayBtn" type="Button" parent="Center/Card/VBox/HBox"]
+theme_type_variation = &"Ghost"
 layout_mode = 2
 text = "Watch Replay"
 
-[node name="CloseBtn" type="Button" parent="Center/VBox/HBox"]
+[node name="CloseBtn" type="Button" parent="Center/Card/VBox/HBox"]
+theme_type_variation = &"Primary"
 layout_mode = 2
 text = "Back to Menu"

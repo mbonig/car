@@ -1,8 +1,10 @@
-[gd_scene load_steps=4 format=3 uid="uid://breplv1replayscn"]
+[gd_scene load_steps=6 format=3 uid="uid://breplv1replayscn"]
 
 [ext_resource type="Script" path="res://scripts/replay/replay_player.gd" id="1_rp"]
 [ext_resource type="PackedScene" uid="uid://b0xkmvw6mapvw" path="res://scenes/game/map_view.tscn" id="2_mv"]
 [ext_resource type="PackedScene" uid="uid://b9hudv1hudscene" path="res://scenes/game/hud.tscn" id="3_hud"]
+[ext_resource type="Texture2D" path="res://assets/icons/chevron_left.svg" id="4_chevl"]
+[ext_resource type="Texture2D" path="res://assets/icons/chevron_right.svg" id="5_chevr"]
 
 [node name="ReplayPlayer" type="Node2D"]
 script = ExtResource("1_rp")
@@ -14,6 +16,7 @@ script = ExtResource("1_rp")
 [node name="HUD" parent="UI" instance=ExtResource("3_hud")]
 
 [node name="Controls" type="PanelContainer" parent="UI"]
+theme_type_variation = &"HudBar"
 anchor_right = 1.0
 offset_left = 0.0
 offset_top = 56.0
@@ -32,12 +35,14 @@ layout_mode = 2
 theme_override_constants/separation = 8
 
 [node name="BackBtn" type="Button" parent="UI/Controls/Margin/HBox"]
+theme_type_variation = &"Ghost"
 layout_mode = 2
 text = "Back"
 
 [node name="PrevBtn" type="Button" parent="UI/Controls/Margin/HBox"]
+theme_type_variation = &"Icon"
 layout_mode = 2
-text = "<"
+icon = ExtResource("4_chevl")
 
 [node name="Slider" type="HSlider" parent="UI/Controls/Margin/HBox"]
 layout_mode = 2
@@ -45,9 +50,11 @@ size_flags_horizontal = 3
 custom_minimum_size = Vector2(200, 0)
 
 [node name="NextBtn" type="Button" parent="UI/Controls/Margin/HBox"]
+theme_type_variation = &"Icon"
 layout_mode = 2
-text = ">"
+icon = ExtResource("5_chevr")
 
 [node name="StepLabel" type="Label" parent="UI/Controls/Margin/HBox"]
+theme_type_variation = &"Mono"
 layout_mode = 2
 text = "Step 0 / 0"

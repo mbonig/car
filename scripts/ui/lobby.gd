@@ -16,6 +16,8 @@ class_name Lobby extends Control
 
 
 func _ready() -> void:
+	theme = AppTheme.MAIN
+	ButtonFx.attach_recursive(self)
 	_create_btn.pressed.connect(_on_create_pressed)
 	_refresh_btn.pressed.connect(_on_refresh)
 	_back_btn.pressed.connect(_on_back)
@@ -116,4 +118,4 @@ func _go_to_waiting_room(game_id: String) -> void:
 
 func _on_back() -> void:
 	ClientNet.disconnect_from_server()
-	get_tree().change_scene_to_file("res://scenes/menu/main_menu.tscn")
+	Transitions.go("res://scenes/menu/main_menu.tscn")

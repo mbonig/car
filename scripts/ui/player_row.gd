@@ -5,25 +5,32 @@ class_name PlayerRow extends RefCounted
 ## roster (spec §18). MicIcon self-wires to Voice + ClientNet signals; the
 ## host scene only has to wire the name button's `pressed` to its report
 ## modal handler (the report path is host-specific).
+##
+## Visual: white-fill button with a 4px colored left-border accent. The role
+## color (robber red or cop slot color) becomes a vertical bar on the left
+## edge — reads cleanly on cream where filled buttons would feel noisy.
 
 static func build(
 	player_name: String,
 	is_bot: bool,
-	bg: Color,
+	accent: Color,
 	creator_name: String = "",
 	on_name_pressed: Callable = Callable(),
+	on_remove_pressed: Callable = Callable(),
 ) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
-	row.add_child(_make_name_button(player_name, is_bot, bg, creator_name, on_name_pressed))
+	row.add_child(_make_name_button(player_name, is_bot, accent, creator_name, on_name_pressed))
 	row.add_child(_make_mic(player_name, is_bot))
+	if on_remove_pressed.is_valid():
+		row.add_child(_make_remove_button(player_name, on_remove_pressed))
 	return row
 
 
 static func _make_name_button(
 	player_name: String,
 	is_bot: bool,
-	bg: Color,
+	accent: Color,
 	creator_name: String,
 	on_name_pressed: Callable,
 ) -> Button:
@@ -31,21 +38,30 @@ static func _make_name_button(
 	var tag: String = " (bot)" if is_bot else ""
 	var creator_tag: String = " (creator)" if (creator_name != "" and player_name == creator_name) else ""
 	btn.text = "%s%s%s" % [player_name, tag, creator_tag]
-	btn.flat = false
-	btn.add_theme_color_override("font_color", Color.BLACK)
-	btn.add_theme_color_override("font_hover_color", Color.BLACK)
-	btn.add_theme_color_override("font_pressed_color", Color.BLACK)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.set_corner_radius_all(4)
-	sb.set_content_margin_all(4)
+	var sb := _make_row_box(Palette.PANEL, accent)
 	btn.add_theme_stylebox_override("normal", sb)
-	var sb_h := sb.duplicate() as StyleBoxFlat
-	sb_h.bg_color = bg.lightened(0.15)
+	var sb_h := _make_row_box(Palette.PANEL.lerp(Palette.BG, 0.6), accent)
 	btn.add_theme_stylebox_override("hover", sb_h)
+	btn.add_theme_stylebox_override("pressed", sb_h)
+	btn.add_theme_color_override("font_color", Palette.INK)
+	btn.add_theme_color_override("font_hover_color", Palette.INK)
+	btn.add_theme_color_override("font_pressed_color", Palette.INK)
 	if on_name_pressed.is_valid() and not is_bot:
 		btn.pressed.connect(func(): on_name_pressed.call(player_name))
 	return btn
+
+
+static func _make_row_box(fill: Color, accent: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = fill
+	sb.border_color = accent
+	sb.border_width_left = 4
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 10
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	return sb
 
 
 static func _make_mic(player_name: String, is_bot: bool) -> MicIcon:
@@ -53,3 +69,13 @@ static func _make_mic(player_name: String, is_bot: bool) -> MicIcon:
 	mic.player_name = player_name
 	mic.is_bot = is_bot
 	return mic
+
+
+static func _make_remove_button(player_name: String, on_remove_pressed: Callable) -> Button:
+	var btn := Button.new()
+	btn.text = "Remove"
+	btn.add_theme_color_override("font_color", Palette.INK_MUTED)
+	btn.add_theme_color_override("font_hover_color", Palette.ROBBER)
+	btn.add_theme_color_override("font_pressed_color", Palette.ROBBER)
+	btn.pressed.connect(func(): on_remove_pressed.call(player_name))
+	return btn

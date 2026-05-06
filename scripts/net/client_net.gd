@@ -22,6 +22,7 @@ signal voice_state_updated_signal(game_id: String, player_name: String, self_mut
 signal report_ack_signal(report_id: String, ok: bool, message: String)
 signal highlighter_updated_signal(player_name: String, world_pos: Vector2)
 signal warm_status_signal(game_id: String, state: String, message: String)
+signal kicked_from_game_signal(game_id: String)
 
 # Local cache: most-recent payloads per game so newly-arriving scenes can
 # read current state without re-RPCing.
@@ -117,8 +118,8 @@ func send_add_bot(game_id: String) -> void:
 	Net.add_bot.rpc_id(1, game_id)
 
 
-func send_remove_bot(game_id: String, bot_name: String) -> void:
-	Net.remove_bot.rpc_id(1, game_id, bot_name)
+func send_remove_player(game_id: String, player_name: String) -> void:
+	Net.remove_player.rpc_id(1, game_id, player_name)
 
 
 func send_leave_game(game_id: String) -> void:
@@ -229,6 +230,13 @@ func on_highlighter_relay(player_name: String, x: float, y: float) -> void:
 func on_warm_status(game_id: String, state: String, message: String) -> void:
 	warm_status_by_game[game_id] = {"state": state, "message": message}
 	emit_signal("warm_status_signal", game_id, state, message)
+
+
+func on_kicked_from_game(game_id: String) -> void:
+	players_by_game.erase(game_id)
+	games.erase(game_id)
+	warm_status_by_game.erase(game_id)
+	emit_signal("kicked_from_game_signal", game_id)
 
 
 # ─────────── Lobby → game-task handoff ───────────

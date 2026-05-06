@@ -23,6 +23,7 @@ const PlayerPieceScene := preload("res://scenes/game/player_piece.tscn")
 @onready var _prev_btn: Button = $UI/Controls/Margin/HBox/PrevBtn
 @onready var _next_btn: Button = $UI/Controls/Margin/HBox/NextBtn
 @onready var _back_btn: Button = $UI/Controls/Margin/HBox/BackBtn
+@onready var _controls: PanelContainer = $UI/Controls
 
 var _snapshot: GameRecord = null
 var _moves: Array = [] # Array[MoveAction]
@@ -33,6 +34,8 @@ var _viewer: String = "" # who we render the view as; "" → cops view
 
 
 func _ready() -> void:
+	_controls.theme = AppTheme.MAIN
+	ButtonFx.attach_recursive(_controls)
 	_slider.value_changed.connect(_on_slider_changed)
 	_prev_btn.pressed.connect(_on_prev)
 	_next_btn.pressed.connect(_on_next)
@@ -189,10 +192,10 @@ func _redraw_pieces(recipient: String) -> void:
 
 func _color_for(username: String) -> Color:
 	if username == _state.robber:
-		return Const.ROBBER_COLOR
+		return Palette.ROBBER
 	for i in _state.cops.size():
 		if _state.cops[i] == username:
-			return Const.cop_color(i)
+			return Palette.cop_color(i)
 	return Color.WHITE
 
 
@@ -211,7 +214,7 @@ func _on_next() -> void:
 
 
 func _on_back() -> void:
-	get_tree().change_scene_to_file("res://scenes/menu/main_menu.tscn")
+	Transitions.go("res://scenes/menu/main_menu.tscn")
 
 
 func _on_player_name_hovered(name: String, is_hovered: bool) -> void:
