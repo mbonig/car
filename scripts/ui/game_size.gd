@@ -14,7 +14,7 @@ signal multiplier_changed(value: float)
 const MIN_MULTIPLIER: float = 0.5
 const MAX_MULTIPLIER: float = 4.0
 
-var multiplier: float = 2.0:
+var multiplier: float = 2.6:
 	set(v):
 		v = clampf(v, MIN_MULTIPLIER, MAX_MULTIPLIER)
 		if is_equal_approx(v, multiplier):

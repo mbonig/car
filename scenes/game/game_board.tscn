@@ -1,10 +1,9 @@
-[gd_scene load_steps=7 format=3 uid="uid://bgboardv1gameboar"]
+[gd_scene load_steps=6 format=3 uid="uid://bgboardv1gameboar"]
 
 [ext_resource type="Script" path="res://scripts/ui/game_board.gd" id="1_gb"]
 [ext_resource type="PackedScene" uid="uid://b0xkmvw6mapvw" path="res://scenes/game/map_view.tscn" id="2_mv"]
 [ext_resource type="PackedScene" uid="uid://b9hudv1hudscene" path="res://scenes/game/hud.tscn" id="3_hud"]
 [ext_resource type="PackedScene" uid="uid://bwoverv1winneoverv" path="res://scenes/game/winner_overlay.tscn" id="4_wo"]
-[ext_resource type="Script" path="res://scripts/ui/size_tweak.gd" id="5_sz"]
 [ext_resource type="Script" path="res://scripts/ui/turn_cue.gd" id="6_tc"]
 
 [node name="GameBoard" type="Node2D"]
@@ -52,9 +51,6 @@ theme_type_variation = &"Primary"
 layout_mode = 2
 custom_minimum_size = Vector2(0, 56)
 text = "Tap to begin"
-
-[node name="SizeTweak" type="PanelContainer" parent="UI"]
-script = ExtResource("5_sz")
 
 [node name="TurnCue" type="Control" parent="UI"]
 script = ExtResource("6_tc")
