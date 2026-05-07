@@ -8,7 +8,7 @@ name: Build desktop artifacts
 #
 # macOS is exported unsigned (no Apple Developer license needed). Users will
 # need to bypass Gatekeeper on first launch (right-click → Open, or
-# `xattr -dr com.apple.quarantine cops.app`).
+# `xattr -dr com.apple.quarantine "Cops and Robbers.app"`).
 
 on:
   push:

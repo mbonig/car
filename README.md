@@ -73,8 +73,8 @@ The macOS build is **universal but unsigned**, so Gatekeeper will refuse it on f
 1. Download and unzip `cops_macos.zip`.
 2. Strip the quarantine flag, then open:
    ```sh
-   xattr -dr com.apple.quarantine cops.app
-   open cops.app
+   xattr -dr com.apple.quarantine "Cops and Robbers.app"
+   open "Cops and Robbers.app"
    ```
    (Or right-click the app → *Open* → confirm in the dialog.)
 
