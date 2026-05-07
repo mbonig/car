@@ -408,7 +408,7 @@ func _node_id_at_world(world_pos: Vector2) -> String:
 	for i in range(ids.size() - 1, -1, -1):
 		var id: String = ids[i]
 		var nv: Node2D = _node_views[id]
-		if world_pos.distance_to(nv.position) <= NodeView.HIT_RADIUS:
+		if world_pos.distance_to(nv.position) <= NodeView.HIT_RADIUS * GameSize.multiplier:
 			return id
 	return ""
 
@@ -419,7 +419,7 @@ func _edge_index_at_world(world_pos: Vector2) -> int:
 	if _map == null:
 		return -1
 	var best_idx: int = -1
-	var best_dist: float = _EDGE_HIT_THRESHOLD
+	var best_dist: float = _EDGE_HIT_THRESHOLD * GameSize.multiplier
 	for i in _map.edges.size():
 		var e: MapEdge = _map.edges[i]
 		var a: MapNode = _map.find_node(e.node_a_id)
@@ -449,7 +449,7 @@ func _handle_at_world(world_pos: Vector2) -> Vector2i:
 		return Vector2i(-1, -1)
 	var e: MapEdge = _map.edges[_selected_edge_index]
 	for i in e.control_points.size():
-		if world_pos.distance_to(e.control_points[i]) <= EdgeView.HANDLE_HIT_RADIUS:
+		if world_pos.distance_to(e.control_points[i]) <= EdgeView.HANDLE_HIT_RADIUS * GameSize.multiplier:
 			return Vector2i(_selected_edge_index, i)
 	return Vector2i(-1, -1)
 

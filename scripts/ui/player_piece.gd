@@ -22,6 +22,10 @@ var anim_offset: Vector2 = Vector2.ZERO
 var _tween: Tween = null
 
 
+func _ready() -> void:
+	GameSize.multiplier_changed.connect(_on_size_multiplier_changed)
+
+
 func setup(p_label: String, p_color: Color) -> void:
 	_label = p_label
 	color = p_color
@@ -42,13 +46,24 @@ func set_radius(r: float) -> void:
 	queue_redraw()
 
 
+func _on_size_multiplier_changed(_v: float) -> void:
+	# Pieces are sized externally via set_radius() (see GameBoard / ReplayPlayer
+	# calling layout_for() and animate_to/snap_to with the resulting radius).
+	# When the multiplier changes mid-game we'd need a re-layout to pick up the
+	# new size — but the next render pass (next move, next tick) will. Just
+	# redraw with the current radius so any non-radius scale-dependent bits
+	# stay in sync.
+	queue_redraw()
+
+
 ## Visual layout for `count` pieces sharing a node: their disk radius and the
 ## radius of the ring on which they're distributed (0.0 if a single piece).
 static func layout_for(count: int) -> Dictionary:
+	var m: float = GameSize.multiplier
 	if count <= 1:
-		return {"radius": MAX_RADIUS, "offset_r": 0.0}
-	var piece_r: float = max(14.0, (NODE_RADIUS - 4.0) * 0.5)
-	var offset_r: float = NODE_RADIUS - piece_r - 2.0
+		return {"radius": MAX_RADIUS * m, "offset_r": 0.0}
+	var piece_r: float = max(14.0 * m, (NODE_RADIUS * m - 4.0 * m) * 0.5)
+	var offset_r: float = NODE_RADIUS * m - piece_r - 2.0 * m
 	return {"radius": piece_r, "offset_r": offset_r}
 
 

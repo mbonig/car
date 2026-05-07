@@ -14,6 +14,10 @@ var _to: MapNode
 var _selected: bool = false
 
 
+func _ready() -> void:
+	GameSize.multiplier_changed.connect(func(_v): queue_redraw())
+
+
 func set_edge_data(e: MapEdge, from_node: MapNode, to_node: MapNode) -> void:
 	_edge = e
 	_from = from_node
@@ -54,33 +58,35 @@ func _path_type() -> String:
 func _draw() -> void:
 	if _from == null or _to == null:
 		return
+	var m: float = GameSize.multiplier
 	var poly: PackedVector2Array = _polyline()
 	var c: Color = _color()
 	var ptype: String = _path_type()
-	var w: float = 6.0 if ptype == Const.PATH_LONG else 5.0
+	var w: float = (6.0 if ptype == Const.PATH_LONG else 5.0) * m
 	if _selected:
 		# Cop-blue halo painted under the colored line so the selection is
 		# visible against either short/medium/long colors on cream.
 		var halo := Palette.ACCENT_BLUE
 		halo.a = 0.4
-		_draw_solid(poly, halo, w + 8.0)
+		_draw_solid(poly, halo, w + 8.0 * m)
 	# 1px ink-tinted outline beneath the colored line for definition on cream.
 	var outline := Palette.INK
 	outline.a = 0.15
-	_draw_solid(poly, outline, w + 1.0)
+	_draw_solid(poly, outline, w + 1.0 * m)
 	# Path-typed line with style.
 	if ptype == Const.PATH_LONG:
-		_draw_dotted(poly, c, w, 3.0, 5.0)
+		_draw_dotted(poly, c, w, 3.0 * m, 5.0 * m)
 	elif ptype == Const.PATH_MEDIUM:
-		_draw_dashed(poly, c, w, 8.0, 6.0)
+		_draw_dashed(poly, c, w, 8.0 * m, 6.0 * m)
 	else:
 		_draw_solid(poly, c, w)
 	if _selected:
 		# Draw a control-point handle for each control point. The actual
 		# hit-testing happens up in MapView; this is just visualization.
+		var hr: float = HANDLE_RADIUS * m
 		for cp in _edge.control_points:
-			draw_circle(cp, HANDLE_RADIUS, Palette.ACCENT_BLUE)
-			draw_arc(cp, HANDLE_RADIUS + 1.5, 0, TAU, 24, Palette.INK, 2.0)
+			draw_circle(cp, hr, Palette.ACCENT_BLUE)
+			draw_arc(cp, hr + 1.5 * m, 0, TAU, 24, Palette.INK, 2.0 * m)
 
 
 func _polyline() -> PackedVector2Array:
