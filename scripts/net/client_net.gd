@@ -44,9 +44,9 @@ var current_room_id: String = ""
 # client connect a handful of times with a poll-based timeout shorter than
 # ENet's internal ~5s failure declaration so we can bounce without the user
 # falling back to the lobby UI.
-const RECONNECT_MAX_ATTEMPTS := 5
-const RECONNECT_ATTEMPT_TIMEOUT := 3.0
-const RECONNECT_RETRY_DELAY := 5.0
+const RECONNECT_MAX_ATTEMPTS := 10
+const RECONNECT_ATTEMPT_TIMEOUT := 1.5
+const RECONNECT_RETRY_DELAY := 0.5
 
 # Token issued by the lobby's game_assigned RPC. Read once on the next
 # successful connection (handoff to the game task) and consumed.
