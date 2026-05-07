@@ -41,12 +41,13 @@ func update_state(game: GameRecord, local_player: String) -> void:
 		_turn_label.text = "Waiting on %s" % game.current_turn
 		_turn_label.add_theme_color_override("font_color", Palette.INK_MUTED)
 
+	var active: bool = game.status != Const.STATUS_FINISHED
 	for c in _cops_box.get_children():
 		c.queue_free()
 	for i in game.cops.size():
 		var name: String = game.cops[i]
 		var is_bot: bool = _is_bot(game, name)
-		_cops_box.add_child(_make_row(name, Palette.cop_color(i), is_bot))
+		_cops_box.add_child(_make_row(name, Palette.cop_color(i), is_bot, active and name == game.current_turn))
 
 	for c in _robber_box.get_children():
 		c.queue_free()
@@ -55,15 +56,15 @@ func update_state(game: GameRecord, local_player: String) -> void:
 		prefix.text = "Robber: "
 		prefix.add_theme_color_override("font_color", Palette.ROBBER)
 		_robber_box.add_child(prefix)
-		_robber_box.add_child(_make_row(game.robber, Palette.ROBBER, _is_bot(game, game.robber)))
+		_robber_box.add_child(_make_row(game.robber, Palette.ROBBER, _is_bot(game, game.robber), active and game.robber == game.current_turn))
 
 	_strip.set_entries(game.robber_moves)
 
 
-func _make_row(name: String, bg: Color, is_bot: bool) -> HBoxContainer:
+func _make_row(name: String, bg: Color, is_bot: bool, is_active: bool) -> HBoxContainer:
 	var on_click := func(n: String):
 		player_name_clicked.emit(n)
-	var row := PlayerRow.build(name, is_bot, bg, "", on_click)
+	var row := PlayerRow.build(name, is_bot, bg, "", on_click, Callable(), is_active)
 	# Hover affordance: keep the existing map-highlight behavior tied to the
 	# name button, not the mic icon.
 	var btn: Button = row.get_child(0)
