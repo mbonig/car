@@ -8,7 +8,9 @@ class_name PlayerRow extends RefCounted
 ##
 ## Visual: white-fill button with a 4px colored left-border accent. The role
 ## color (robber red or cop slot color) becomes a vertical bar on the left
-## edge — reads cleanly on cream where filled buttons would feel noisy.
+## edge — reads cleanly on cream where filled buttons would feel noisy. When
+## `is_active` is true the row also wears a full role-colored border + tinted
+## fill so the current turn-holder pops in the HUD.
 
 static func build(
 	player_name: String,
@@ -17,10 +19,11 @@ static func build(
 	creator_name: String = "",
 	on_name_pressed: Callable = Callable(),
 	on_remove_pressed: Callable = Callable(),
+	is_active: bool = false,
 ) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
-	row.add_child(_make_name_button(player_name, is_bot, accent, creator_name, on_name_pressed))
+	row.add_child(_make_name_button(player_name, is_bot, accent, creator_name, on_name_pressed, is_active))
 	row.add_child(_make_mic(player_name, is_bot))
 	if on_remove_pressed.is_valid():
 		row.add_child(_make_kick_button(player_name, on_remove_pressed))
@@ -33,14 +36,17 @@ static func _make_name_button(
 	accent: Color,
 	creator_name: String,
 	on_name_pressed: Callable,
+	is_active: bool,
 ) -> Button:
 	var btn := Button.new()
 	var tag: String = " (bot)" if is_bot else ""
 	var creator_tag: String = " (creator)" if (creator_name != "" and player_name == creator_name) else ""
 	btn.text = "%s%s%s" % [player_name, tag, creator_tag]
-	var sb := _make_row_box(Palette.PANEL, accent)
+	var fill: Color = Palette.PANEL.lerp(accent, 0.18) if is_active else Palette.PANEL
+	var hover_fill: Color = fill.lerp(Palette.BG, 0.6)
+	var sb := _make_row_box(fill, accent, is_active)
 	btn.add_theme_stylebox_override("normal", sb)
-	var sb_h := _make_row_box(Palette.PANEL.lerp(Palette.BG, 0.6), accent)
+	var sb_h := _make_row_box(hover_fill, accent, is_active)
 	btn.add_theme_stylebox_override("hover", sb_h)
 	btn.add_theme_stylebox_override("pressed", sb_h)
 	btn.add_theme_color_override("font_color", Palette.INK)
@@ -51,11 +57,15 @@ static func _make_name_button(
 	return btn
 
 
-static func _make_row_box(fill: Color, accent: Color) -> StyleBoxFlat:
+static func _make_row_box(fill: Color, accent: Color, is_active: bool = false) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = fill
 	sb.border_color = accent
 	sb.border_width_left = 4
+	if is_active:
+		sb.border_width_top = 2
+		sb.border_width_right = 2
+		sb.border_width_bottom = 2
 	sb.set_corner_radius_all(8)
 	sb.content_margin_left = 12
 	sb.content_margin_right = 10

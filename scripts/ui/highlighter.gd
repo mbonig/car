@@ -16,6 +16,10 @@ var _label: String = ""
 var _color: Color = Color.WHITE
 
 
+func _ready() -> void:
+	GameSize.multiplier_changed.connect(func(_v): queue_redraw())
+
+
 func setup(player_name: String, color: Color) -> void:
 	_label = player_name.substr(0, 1).to_upper() if player_name != "" else ""
 	_color = color
@@ -37,24 +41,30 @@ func _process(_delta: float) -> void:
 
 
 func _draw() -> void:
+	var m: float = GameSize.multiplier
+	var arrow_len: float = ARROW_LEN * m
+	var arrow_width: float = ARROW_WIDTH * m
 	var tip := Vector2.ZERO
-	var right := Vector2(ARROW_WIDTH, ARROW_LEN * 0.75)
-	var down := Vector2(ARROW_WIDTH * 0.45, ARROW_LEN)
+	var right := Vector2(arrow_width, arrow_len * 0.75)
+	var down := Vector2(arrow_width * 0.45, arrow_len)
 	var pts := PackedVector2Array([tip, right, down])
 	# Drop shadow first, offset down-right.
 	var shadow := Palette.INK
 	shadow.a = 0.25
+	var shadow_offset: Vector2 = SHADOW_OFFSET * m
 	var shadow_pts := PackedVector2Array([
-		tip + SHADOW_OFFSET, right + SHADOW_OFFSET, down + SHADOW_OFFSET,
+		tip + shadow_offset, right + shadow_offset, down + shadow_offset,
 	])
 	draw_colored_polygon(shadow_pts, shadow)
 	# Filled fill, then ink outline on top.
 	draw_colored_polygon(pts, _color)
-	draw_polyline(PackedVector2Array([tip, right, down, tip]), Palette.INK, OUTLINE, true)
+	draw_polyline(PackedVector2Array([tip, right, down, tip]), Palette.INK, OUTLINE * m, true)
 	if _label != "":
 		var font: Font = AppTheme.inter_semibold if AppTheme != null and AppTheme.inter_semibold != null else ThemeDB.fallback_font
+		var fsize: int = int(round(LABEL_FONT_SIZE * m))
+		var label_offset: Vector2 = LABEL_OFFSET * m
 		# Ink stroke for readability on light colored fills.
 		for dx in [-1, 1]:
 			for dy in [-1, 1]:
-				draw_string(font, LABEL_OFFSET + Vector2(dx, dy), _label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, Palette.INK)
-		draw_string(font, LABEL_OFFSET, _label, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_FONT_SIZE, Palette.PANEL)
+				draw_string(font, label_offset + Vector2(dx, dy), _label, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Palette.INK)
+		draw_string(font, label_offset, _label, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Palette.PANEL)

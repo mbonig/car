@@ -99,6 +99,7 @@ func _rebuild_to_step(target_step: int) -> void:
 		gm.nodes = _state.nodes
 		gm.edges = _state.edges
 		_map_view.set_map(gm)
+		_map_view.fit_view_to_map()
 	_render()
 	emit_signal("step_changed", _step)
 

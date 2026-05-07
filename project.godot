@@ -26,6 +26,7 @@ Net="*res://scripts/net/net.gd"
 ServerLobby="*res://scripts/net/server_lobby.gd"
 ClientNet="*res://scripts/net/client_net.gd"
 Voice="*res://scripts/voice/voice_state.gd"
+GameSize="*res://scripts/ui/game_size.gd"
 
 [audio]
 

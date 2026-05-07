@@ -18,6 +18,7 @@ signal replay_requested(game_id: String)
 @onready var _pass_overlay: Control = $UI/PassOverlay
 @onready var _pass_label: Label = $UI/PassOverlay/Center/Card/VBox/Label
 @onready var _pass_btn: Button = $UI/PassOverlay/Center/Card/VBox/Btn
+@onready var _turn_cue: Control = $UI/TurnCue
 
 const PlayerPieceScene := preload("res://scenes/game/player_piece.tscn")
 const HighlighterScene := preload("res://scenes/game/highlighter.tscn")
@@ -26,6 +27,10 @@ const HIGHLIGHTER_SEND_HZ: float = 30.0
 var _local_game: LocalGame = null
 var _viewer: String = "" # whose view we're currently rendering (hot-seat)
 var _pieces: Dictionary = {} # username -> PlayerPiece
+# Tracks the last-rendered current_turn so we can flash a "Your turn" cue
+# only on transitions into the local player's turn (not on every state push).
+# "" before the first render keeps us from flashing on initial state load.
+var _last_seen_turn: String = ""
 
 # Networked mode state
 var _net_game_id: String = ""
@@ -246,6 +251,7 @@ func _render_networked() -> void:
 			elif _net_game.status == Const.STATUS_PLAYING and me.location != "":
 				for nid in GraphUtils.neighbors(_net_game.edges, me.location):
 					_map_view.highlight_node(nid, true)
+	_maybe_flash_turn_cue(_net_game.current_turn, _net_local_player, _net_game.status)
 
 
 # Hot-seat entry point.
@@ -278,6 +284,7 @@ func _render_for_viewer() -> void:
 	if g.current_turn == _viewer and g.status != Const.STATUS_FINISHED:
 		for target_id in _local_game.legal_targets_for_current_turn():
 			_map_view.highlight_node(target_id, true)
+	_maybe_flash_turn_cue(g.current_turn, _viewer, g.status)
 
 
 func _redraw_pieces(player_dicts: Array, g: GameRecord) -> void:
@@ -347,6 +354,25 @@ func _redraw_pieces(player_dicts: Array, g: GameRecord) -> void:
 		if not seen.has(k):
 			_pieces[k].queue_free()
 			_pieces.erase(k)
+
+
+func _maybe_flash_turn_cue(current_turn: String, local_player: String, status: String) -> void:
+	if status == Const.STATUS_FINISHED:
+		_last_seen_turn = current_turn
+		return
+	if local_player == "" or current_turn == "":
+		return
+	# Only flash on real transitions (skip the initial state load) and only
+	# when control just landed on the local player.
+	var transition: bool = current_turn != _last_seen_turn
+	var is_first_observation: bool = _last_seen_turn == ""
+	_last_seen_turn = current_turn
+	if is_first_observation or not transition:
+		return
+	if current_turn != local_player:
+		return
+	if _turn_cue != null:
+		_turn_cue.flash()
 
 
 static func _color_for(username: String, g: GameRecord) -> Color:
