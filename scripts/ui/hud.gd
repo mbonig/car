@@ -30,7 +30,14 @@ func _ready() -> void:
 
 
 func update_state(game: GameRecord, local_player: String) -> void:
-	_round_label.text = "Round %d / %d" % [max(0, game.round), Const.MAX_ROUNDS]
+	var exposure_round: bool = game.status == Const.STATUS_PLAYING and Const.is_exposure_round(game.round)
+	if exposure_round:
+		var who: String = "You're exposed" if local_player == game.robber else "Robber exposed"
+		_round_label.text = "Round %d / %d  ·  %s" % [max(0, game.round), Const.MAX_ROUNDS, who]
+		_round_label.add_theme_color_override("font_color", Palette.ROBBER)
+	else:
+		_round_label.text = "Round %d / %d" % [max(0, game.round), Const.MAX_ROUNDS]
+		_round_label.remove_theme_color_override("font_color")
 	if game.status == Const.STATUS_FINISHED:
 		_turn_label.text = "Game over — winner: %s" % game.winner
 		_turn_label.add_theme_color_override("font_color", Palette.INK_MUTED)
