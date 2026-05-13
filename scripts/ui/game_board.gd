@@ -19,6 +19,7 @@ signal replay_requested(game_id: String)
 @onready var _pass_label: Label = $UI/PassOverlay/Center/Card/VBox/Label
 @onready var _pass_btn: Button = $UI/PassOverlay/Center/Card/VBox/Btn
 @onready var _turn_cue: Control = $UI/TurnCue
+@onready var _exposure_cue: Control = $UI/ExposureCue
 
 const PlayerPieceScene := preload("res://scenes/game/player_piece.tscn")
 const HighlighterScene := preload("res://scenes/game/highlighter.tscn")
@@ -251,7 +252,7 @@ func _render_networked() -> void:
 			elif _net_game.status == Const.STATUS_PLAYING and me.location != "":
 				for nid in GraphUtils.neighbors(_net_game.edges, me.location):
 					_map_view.highlight_node(nid, true)
-	_maybe_flash_turn_cue(_net_game.current_turn, _net_local_player, _net_game.status)
+	_maybe_flash_turn_cue(_net_game.current_turn, _net_local_player, _net_game.status, _net_game.round, _net_game.robber)
 
 
 # Hot-seat entry point.
@@ -284,7 +285,7 @@ func _render_for_viewer() -> void:
 	if g.current_turn == _viewer and g.status != Const.STATUS_FINISHED:
 		for target_id in _local_game.legal_targets_for_current_turn():
 			_map_view.highlight_node(target_id, true)
-	_maybe_flash_turn_cue(g.current_turn, _viewer, g.status)
+	_maybe_flash_turn_cue(g.current_turn, _viewer, g.status, g.round, g.robber)
 
 
 func _redraw_pieces(player_dicts: Array, g: GameRecord) -> void:
@@ -356,7 +357,7 @@ func _redraw_pieces(player_dicts: Array, g: GameRecord) -> void:
 			_pieces.erase(k)
 
 
-func _maybe_flash_turn_cue(current_turn: String, local_player: String, status: String) -> void:
+func _maybe_flash_turn_cue(current_turn: String, local_player: String, status: String, round_value: int, robber: String) -> void:
 	if status == Const.STATUS_FINISHED:
 		_last_seen_turn = current_turn
 		return
@@ -373,6 +374,21 @@ func _maybe_flash_turn_cue(current_turn: String, local_player: String, status: S
 		return
 	if _turn_cue != null:
 		_turn_cue.flash()
+	# Spec §5.3: on exposure rounds the cops can see the Robber's location, so
+	# call it out for everyone whose turn it is this round.
+	_flash_exposure_cue_if_needed(round_value, status, local_player == robber)
+
+
+# Flashes the "Robber exposed" banner when `round_value` is one of the exposure
+# rounds and play is underway. Safe to call repeatedly — the cue ignores
+# overlapping flashes by restarting its own tween.
+func _flash_exposure_cue_if_needed(round_value: int, status: String, local_is_robber: bool) -> void:
+	if status != Const.STATUS_PLAYING:
+		return
+	if not Const.is_exposure_round(round_value):
+		return
+	if _exposure_cue != null:
+		_exposure_cue.flash(local_is_robber)
 
 
 static func _color_for(username: String, g: GameRecord) -> Color:
@@ -451,6 +467,11 @@ func _on_pass_acknowledged() -> void:
 	_pass_overlay.visible = false
 	_viewer = _local_game.game.current_turn
 	_render_for_viewer()
+	# Hot-seat never hits the turn-transition path in _maybe_flash_turn_cue
+	# (the device hand-off overlay does that job), so surface the exposure cue
+	# here as the new viewer begins their turn.
+	var g: GameRecord = _local_game.game
+	_flash_exposure_cue_if_needed(g.round, g.status, _viewer == g.robber)
 
 
 func _clear_pieces() -> void:
