@@ -274,6 +274,7 @@ func handle_remove_player(peer_id: int, game_id: String, player_name: String) ->
 			sg.unregister_peer(kicked_peer)
 		if game_player_tokens.has(game_id):
 			(game_player_tokens[game_id] as Dictionary).erase(player_name)
+		_force_mole_off_if_below_threshold(sg)
 
 
 func handle_leave_game(peer_id: int, game_id: String) -> void:
@@ -289,6 +290,7 @@ func handle_leave_game(peer_id: int, game_id: String) -> void:
 	# In lobby mode also drop the per-player token so it can't be reused.
 	if game_player_tokens.has(game_id):
 		(game_player_tokens[game_id] as Dictionary).erase(username)
+	_force_mole_off_if_below_threshold(sg)
 	# If creator leaves an empty waiting-room game, nuke it.
 	if sg.players.is_empty() and sg.game.status == Const.STATUS_WAITING_ROOM:
 		games.erase(game_id)
@@ -298,6 +300,70 @@ func handle_leave_game(peer_id: int, game_id: String) -> void:
 		# Lobby mode: release the warm slot we'd reserved for this room.
 		if Const.server_mode() == Const.MODE_LOBBY:
 			_release_warm_slot(game_id)
+
+
+func handle_set_mole_enabled(peer_id: int, game_id: String, enabled: bool) -> void:
+	if not games.has(game_id):
+		return
+	var sg: ServerGame = games[game_id]
+	var username: String = peer_to_username.get(peer_id, "")
+	# Creator-only, waiting-room-only, requires the 3+ humans gate.
+	if username != sg.game.creator:
+		return
+	if sg.game.status != Const.STATUS_WAITING_ROOM:
+		return
+	if enabled and _human_count(sg) < Const.MIN_PLAYERS:
+		# Silently reject — UI mirrors the same condition.
+		return
+	if sg.game.mole_enabled == enabled:
+		return
+	sg.game.mole_enabled = enabled
+	sg._broadcast_state()
+
+
+func handle_call_mole_vote(peer_id: int, game_id: String) -> void:
+	if not games.has(game_id):
+		return
+	var sg: ServerGame = games[game_id]
+	var username: String = peer_to_username.get(peer_id, "")
+	if username == "":
+		_err(peer_id, "no_username", "Send hello first")
+		return
+	sg.handle_call_mole_vote(username)
+
+
+func handle_cast_mole_vote(peer_id: int, game_id: String, target: String) -> void:
+	if not games.has(game_id):
+		return
+	var sg: ServerGame = games[game_id]
+	var username: String = peer_to_username.get(peer_id, "")
+	if username == "":
+		_err(peer_id, "no_username", "Send hello first")
+		return
+	sg.handle_cast_mole_vote(username, target)
+
+
+# Force the mole_enabled toggle back to false if the human count drops below
+# the threshold (covered by openspec/specs/mole-role "Human leaves, gate closes").
+# Returns true if the flag was flipped.
+func _force_mole_off_if_below_threshold(sg: ServerGame) -> bool:
+	if not sg.game.mole_enabled:
+		return false
+	if sg.game.status != Const.STATUS_WAITING_ROOM:
+		return false
+	if _human_count(sg) >= Const.MIN_PLAYERS:
+		return false
+	sg.game.mole_enabled = false
+	sg._broadcast_state()
+	return true
+
+
+func _human_count(sg: ServerGame) -> int:
+	var n: int = 0
+	for p in sg.players:
+		if not p.is_bot:
+			n += 1
+	return n
 
 
 func handle_update_player_connection(peer_id: int, game_id: String) -> void:
@@ -433,6 +499,7 @@ func on_peer_disconnected(peer_id: int) -> void:
 		sg.remove_player(username)
 		if game_player_tokens.has(g_id):
 			(game_player_tokens[g_id] as Dictionary).erase(username)
+		_force_mole_off_if_below_threshold(sg)
 		if sg.players.is_empty():
 			games.erase(g_id)
 			game_player_tokens.erase(g_id)

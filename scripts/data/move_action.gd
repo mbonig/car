@@ -7,7 +7,10 @@ class_name MoveAction extends Resource
 
 
 func to_dict() -> Dictionary:
+	# `_type` lets a heterogeneous moves.log (MoveAction + VoteAction) dispatch
+	# correctly when read back. Missing `_type` reads as "move" by default.
 	return {
+		"_type": "move",
 		"ts_ms": ts_ms,
 		"username": username,
 		"location": location,

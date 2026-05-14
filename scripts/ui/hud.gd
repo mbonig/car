@@ -7,6 +7,7 @@ signal exposed_chip_clicked(node_id: String)
 signal exposed_chip_hovered(node_id: String, is_hovered: bool)
 signal player_name_clicked(name: String)
 signal player_name_hovered(name: String, is_hovered: bool)
+signal call_mole_vote_pressed
 
 @onready var _round_label: Label = $Top/Margin/HBox/Round
 @onready var _turn_label: Label = $Top/Margin/HBox/Turn
@@ -14,10 +15,13 @@ signal player_name_hovered(name: String, is_hovered: bool)
 @onready var _cops_box: HBoxContainer = $Top/Margin/HBox/Cops
 @onready var _robber_box: HBoxContainer = $Top/Margin/HBox/Robber
 @onready var _strip: MoveLogStrip = $Bottom/Margin/Strip
+@onready var _top_hbox: HBoxContainer = $Top/Margin/HBox
 
 var _deadline_unix_ms: int = 0
 var _flashing: bool = false
 var _pulse_tween: Tween = null
+var _mole_badge: Label = null
+var _call_vote_btn: Button = null
 
 
 func _ready() -> void:
@@ -26,6 +30,22 @@ func _ready() -> void:
 	_timer_label.theme_type_variation = &"Mono"
 	_strip.exposed_chip_clicked.connect(func(id): exposed_chip_clicked.emit(id))
 	_strip.exposed_chip_hovered.connect(func(id, on): exposed_chip_hovered.emit(id, on))
+	# Mole badge sits next to the local-player "Turn" label so it unambiguously
+	# refers to the viewer, not whichever player happens to be drawn next to it.
+	# The Call Mole Vote button lives at the far right of the top bar.
+	_mole_badge = Label.new()
+	_mole_badge.text = "You are the Mole"
+	_mole_badge.theme_type_variation = &"Mono"
+	_mole_badge.add_theme_color_override("font_color", Palette.ROBBER)
+	_mole_badge.visible = false
+	# Index 3 = right after the Turn label (Round, VSep1, Turn, [here], VSep2, …).
+	_top_hbox.add_child(_mole_badge)
+	_top_hbox.move_child(_mole_badge, 3)
+	_call_vote_btn = Button.new()
+	_call_vote_btn.text = "Call Mole Vote"
+	_call_vote_btn.visible = false
+	_call_vote_btn.pressed.connect(func(): call_mole_vote_pressed.emit())
+	_top_hbox.add_child(_call_vote_btn)
 	set_process(true)
 
 
@@ -55,6 +75,39 @@ func update_state(game: GameRecord, local_player: String) -> void:
 		var name: String = game.cops[i]
 		var is_bot: bool = _is_bot(game, name)
 		_cops_box.add_child(_make_row(name, Palette.cop_color(i), is_bot, active and name == game.current_turn))
+	# Expelled cops keep their name visible but are visually muted; they sit
+	# below the active cop list.
+	for ex_name in game.expelled_players:
+		_cops_box.add_child(_make_expelled_row(ex_name, _is_bot(game, ex_name)))
+	# Mole badge: only ever shown to the local player when they themselves are
+	# the Mole. `game.mole` is the (per-recipient-filtered) Mole identity —
+	# non-Mole cops receive "" here, so this comparison is naturally safe.
+	var local_is_mole: bool = (game.mole != "" and local_player == game.mole)
+	_mole_badge.visible = local_is_mole
+	# "Call Mole Vote" button — visible to every cop in the current turn order
+	# (incl. the Mole; the Mole could rationally call a vote to redirect
+	# suspicion). Cops do NOT know the Mole's identity, so we gate on the
+	# public `mole_enabled` flag rather than the redacted `mole` field.
+	var local_in_cops: bool = false
+	for c in game.cops:
+		if c == local_player:
+			local_in_cops = true
+			break
+	_call_vote_btn.visible = (
+		game.status == Const.STATUS_PLAYING
+		and game.mole_enabled
+		and not game.mole_expelled
+		and game.mole_vote == null
+		and local_in_cops
+		and local_player != game.robber
+	)
+	# Pause the timer display while a mole vote is open — server pauses the
+	# actual turn timer too, and clients otherwise keep ticking off the last
+	# deadline (openspec/specs/mole-vote task 8.4).
+	if game.mole_vote != null:
+		_deadline_unix_ms = 0
+		_timer_label.text = "(paused)"
+		_stop_flash()
 
 	for c in _robber_box.get_children():
 		c.queue_free()
@@ -66,6 +119,13 @@ func update_state(game: GameRecord, local_player: String) -> void:
 		_robber_box.add_child(_make_row(game.robber, Palette.ROBBER, _is_bot(game, game.robber), active and game.robber == game.current_turn))
 
 	_strip.set_entries(game.robber_moves)
+
+
+func _make_expelled_row(name: String, is_bot: bool) -> HBoxContainer:
+	var bg: Color = Palette.PANEL.lerp(Palette.INK_MUTED, 0.3)
+	var row: HBoxContainer = PlayerRow.build(name + " (expelled)", is_bot, bg, "", Callable(), Callable(), false)
+	row.modulate.a = 0.6
+	return row
 
 
 func _make_row(name: String, bg: Color, is_bot: bool, is_active: bool) -> HBoxContainer:

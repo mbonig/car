@@ -75,6 +75,26 @@ func update_player_connection(game_id: String) -> void:
 	ServerLobby.handle_update_player_connection(multiplayer.get_remote_sender_id(), game_id)
 
 
+# ───── Mole role / vote (openspec: mole-role, mole-vote) ─────
+
+@rpc("any_peer", "reliable")
+func set_mole_enabled(game_id: String, enabled: bool) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_set_mole_enabled(multiplayer.get_remote_sender_id(), game_id, enabled)
+
+
+@rpc("any_peer", "reliable")
+func call_mole_vote(game_id: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_call_mole_vote(multiplayer.get_remote_sender_id(), game_id)
+
+
+@rpc("any_peer", "reliable")
+func cast_mole_vote(game_id: String, target: String) -> void:
+	if not multiplayer.is_server(): return
+	ServerLobby.handle_cast_mole_vote(multiplayer.get_remote_sender_id(), game_id, target)
+
+
 @rpc("any_peer", "reliable")
 func request_replay(game_id: String) -> void:
 	if not multiplayer.is_server(): return
@@ -184,6 +204,12 @@ func turn_started(game_id: String, current_turn: String, deadline_unix_ms: int) 
 func error_msg(code: String, message: String) -> void:
 	if multiplayer.is_server(): return
 	ClientNet.on_error(code, message)
+
+
+@rpc("authority", "reliable")
+func mole_vote_resolved(game_id: String, result: String, expelled: String, votes: Dictionary, was_mole: bool) -> void:
+	if multiplayer.is_server(): return
+	ClientNet.on_mole_vote_resolved(game_id, result, expelled, votes, was_mole)
 
 
 @rpc("authority", "reliable")

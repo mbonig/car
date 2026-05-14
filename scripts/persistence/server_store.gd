@@ -62,6 +62,10 @@ static func load_game(game_id: String) -> Dictionary:
 	if typeof(gd) != TYPE_DICTIONARY:
 		return {}
 	var game := GameRecord.from_dict(gd)
+	# Discard any in-flight vote — server-restart should drop pending votes
+	# safely (openspec/specs/mole-vote tasks 10.2).
+	game.mole_vote = null
+	game.turn_timer_paused_ms = 0
 	var ppath := _game_dir(game_id) + "/players.json"
 	var players: Array = []
 	if FileAccess.file_exists(ppath):
@@ -75,6 +79,21 @@ static func load_game(game_id: String) -> Dictionary:
 
 
 static func append_move(game_id: String, action: MoveAction) -> int:
+	return _append_action_dict(game_id, action.to_dict())
+
+
+# Append any action type (MoveAction or VoteAction) to the per-game moves.log.
+# Lets server_game.gd persist mole-vote open/close events alongside moves
+# without the persistence layer caring about which kind it is.
+static func append_action(game_id: String, action: Resource) -> int:
+	if action == null:
+		return OK
+	if not action.has_method("to_dict"):
+		return ERR_INVALID_PARAMETER
+	return _append_action_dict(game_id, action.call("to_dict"))
+
+
+static func _append_action_dict(game_id: String, dict: Dictionary) -> int:
 	if Const.server_mode() == Const.MODE_LOBBY:
 		return OK
 	_ensure_game_dir(game_id)
@@ -83,11 +102,15 @@ static func append_move(game_id: String, action: MoveAction) -> int:
 	if f == null:
 		return FileAccess.get_open_error()
 	f.seek_end()
-	f.store_line(JSON.stringify(action.to_dict()))
+	f.store_line(JSON.stringify(dict))
 	f.close()
 	return OK
 
 
+# Reads the moves.log as a heterogeneous list of MoveAction and VoteAction
+# resources. `_type` discriminator (see MoveAction.to_dict / VoteAction.to_dict)
+# decides which Resource is constructed; missing _type reads as "move" for
+# backward compat with logs written before the mole-vote feature shipped.
 static func read_moves(game_id: String) -> Array:
 	var path := _game_dir(game_id) + "/moves.log"
 	var out: Array = []
@@ -99,8 +122,13 @@ static func read_moves(game_id: String) -> Array:
 		if line == "":
 			continue
 		var d: Variant = JSON.parse_string(line)
-		if typeof(d) == TYPE_DICTIONARY:
-			out.append(MoveAction.from_dict(d))
+		if typeof(d) != TYPE_DICTIONARY:
+			continue
+		var dd: Dictionary = d as Dictionary
+		if VoteAction.is_vote_dict(dd):
+			out.append(VoteAction.from_dict(dd))
+		else:
+			out.append(MoveAction.from_dict(dd))
 	f.close()
 	return out
 

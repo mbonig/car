@@ -58,6 +58,19 @@ static func start_game(
 		packed.append(name)
 	game.cops = packed
 
+	# Mole selection (openspec/specs/mole-role): when enabled in the waiting
+	# room, pick one non-bot, non-Robber player at random. Otherwise leave the
+	# field empty so ViewFilter has nothing to redact.
+	game.mole = ""
+	if game.mole_enabled:
+		var mole_candidates: Array = []
+		for p in non_bots:
+			if p.player_name != game.robber:
+				mole_candidates.append(p)
+		if mole_candidates.size() > 0:
+			var mole_idx: int = rng_local.randi_range(0, mole_candidates.size() - 1)
+			game.mole = (mole_candidates[mole_idx] as GamePlayer).player_name
+
 	game.status = Const.STATUS_SETUP
 	game.round = 0
 	game.started_at = now_unix if now_unix > 0 else int(Time.get_unix_time_from_system())

@@ -21,6 +21,10 @@ signal replay_requested(game_id: String)
 @onready var _turn_cue: Control = $UI/TurnCue
 @onready var _exposure_cue: Control = $UI/ExposureCue
 
+var _mole_vote_modal: MoleVoteModal = null
+var _mole_vote_banner: Label = null
+var _last_seen_exposure_until: int = -1
+
 const PlayerPieceScene := preload("res://scenes/game/player_piece.tscn")
 const HighlighterScene := preload("res://scenes/game/highlighter.tscn")
 const HIGHLIGHTER_SEND_HZ: float = 30.0
@@ -66,6 +70,8 @@ func _ready() -> void:
 	_hud.exposed_chip_hovered.connect(_on_exposed_chip_hovered)
 	_hud.player_name_clicked.connect(_on_player_name_clicked)
 	_hud.player_name_hovered.connect(_on_player_name_hovered)
+	_hud.call_mole_vote_pressed.connect(_on_call_mole_vote_pressed)
+	_install_mole_vote_overlay()
 
 
 func _exit_tree() -> void:
@@ -91,6 +97,7 @@ func start_networked(game_id: String, local_player: String) -> void:
 	ClientNet.voice_frame_signal.connect(_on_voice_frame)
 	ClientNet.report_ack_signal.connect(_on_report_ack)
 	ClientNet.highlighter_updated_signal.connect(_on_net_highlighter)
+	ClientNet.mole_vote_resolved_signal.connect(_on_mole_vote_resolved)
 	# Spec §18: voice continues from the waiting room into the game.
 	ClientNet.current_room_id = game_id
 	_voice_playback = VoicePlayback.new()
@@ -253,6 +260,105 @@ func _render_networked() -> void:
 				for nid in GraphUtils.neighbors(_net_game.edges, me.location):
 					_map_view.highlight_node(nid, true)
 	_maybe_flash_turn_cue(_net_game.current_turn, _net_local_player, _net_game.status, _net_game.round, _net_game.robber)
+	_sync_mole_vote_modal()
+	_maybe_flash_post_expulsion_exposure_cue()
+
+
+# ───── Mole vote UI (openspec/specs/mole-vote) ─────
+
+func _install_mole_vote_overlay() -> void:
+	_mole_vote_modal = MoleVoteModal.new()
+	_mole_vote_modal.vote_cast.connect(_on_vote_cast)
+	$UI.add_child(_mole_vote_modal)
+	# Result banner: a transient Label that the resolved signal fills in. Sits
+	# at the top under the HUD so it doesn't fight for the exposure-cue slot.
+	_mole_vote_banner = Label.new()
+	_mole_vote_banner.anchor_left = 0.5
+	_mole_vote_banner.anchor_right = 0.5
+	_mole_vote_banner.anchor_top = 0.0
+	_mole_vote_banner.offset_top = 76
+	_mole_vote_banner.offset_left = -260
+	_mole_vote_banner.offset_right = 260
+	_mole_vote_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_mole_vote_banner.add_theme_font_size_override("font_size", 22)
+	_mole_vote_banner.add_theme_color_override("font_color", Palette.ROBBER)
+	_mole_vote_banner.visible = false
+	_mole_vote_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	$UI.add_child(_mole_vote_banner)
+
+
+func _sync_mole_vote_modal() -> void:
+	if _net_game == null:
+		return
+	# `game.mole_vote` is a Resource on the typed record (or null). Convert to
+	# Dictionary form for the modal (it expects a plain dict so it stays
+	# decoupled from MoleVoteState).
+	var mv_dict: Variant = null
+	if _net_game.mole_vote != null:
+		mv_dict = _net_game.mole_vote.to_dict()
+	_mole_vote_modal.update_state(
+		_net_local_player,
+		_net_game.cops,
+		_net_game.expelled_players,
+		_net_game.robber,
+		mv_dict,
+	)
+
+
+func _on_call_mole_vote_pressed() -> void:
+	if _net_game_id == "":
+		return
+	ClientNet.send_call_mole_vote(_net_game_id)
+
+
+# Flashes the exposure cue when the local view first observes a post-expulsion
+# window — we don't want to flash on every state update, only when it actually
+# starts (or expands).
+func _maybe_flash_post_expulsion_exposure_cue() -> void:
+	if _net_game == null:
+		return
+	var until: int = _net_game.robber_exposed_until_round
+	if until <= 0:
+		_last_seen_exposure_until = -1
+		return
+	if until == _last_seen_exposure_until:
+		return
+	_last_seen_exposure_until = until
+	if _net_game.status != Const.STATUS_PLAYING:
+		return
+	if _net_game.round > until:
+		return
+	if _exposure_cue != null:
+		_exposure_cue.flash(_net_local_player == _net_game.robber)
+
+
+func _on_vote_cast(target: String) -> void:
+	if _net_game_id == "":
+		return
+	ClientNet.send_cast_mole_vote(_net_game_id, target)
+
+
+func _on_mole_vote_resolved(g_id: String, result: String, expelled: String, _votes: Dictionary, was_mole: bool) -> void:
+	if g_id != _net_game_id:
+		return
+	var text: String = ""
+	if result == "expelled":
+		text = "%s was expelled — %s the Mole" % [expelled, "they were" if was_mole else "they were NOT"]
+	else:
+		text = "Vote inconclusive — no Mole found"
+	_show_mole_vote_banner(text)
+
+
+func _show_mole_vote_banner(text: String) -> void:
+	if _mole_vote_banner == null:
+		return
+	_mole_vote_banner.text = text
+	_mole_vote_banner.modulate.a = 1.0
+	_mole_vote_banner.visible = true
+	var t: Tween = create_tween()
+	t.tween_interval(3.0)
+	t.tween_property(_mole_vote_banner, "modulate:a", 0.0, 0.6)
+	t.tween_callback(func(): _mole_vote_banner.visible = false)
 
 
 # Hot-seat entry point.

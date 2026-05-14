@@ -506,3 +506,49 @@ On desktops with a mouse, this highlighter is controlled with mouse movements. O
 
 In desktop, the highlighter should not interfere with the player selecting a node (if it is the player's turn). So, when it's the player's turn, then moving the cursor/highlighter over a node stops controlling the highlighter and switches to a finger which allows the user to select the node for movement.
 
+## 20. The Mole (optional role)
+
+The Mole is an opt-in social-deduction role. When enabled, one of the cops is secretly working for the Robber. The full requirements live in `openspec/changes/add-mole-player-type/specs/`; this section is the user-facing summary.
+
+### 20.1 Enabling the Mole
+
+- The Waiting Room shows an **"Enable Mole"** checkbox, visible to all players. Only the creator can toggle it. The checkbox is disabled (and forced to `false`) until the game has at least 3 **non-bot** players. The server is authoritative on this gate.
+- When `Enable Mole` is on at the moment the creator presses Start, the server picks one non-bot, non-Robber player at random and assigns them the Mole role.
+- Bots can never be the Mole (parity with bots never being the Robber).
+
+### 20.2 Hidden info
+
+- Only the Robber and the Mole know who the Mole is. Cops (including the Mole's HUD as far as other cops are concerned) see no indication of who the Mole is.
+- The Mole moves and is targeted by win conditions exactly like a cop. The Mole's only mechanical lever is their `cast_mole_vote` ballot during a vote.
+
+### 20.3 Calling a mole vote
+
+- During `playing`, any cop in the current turn order can call a mole vote via the **"Call Mole Vote"** HUD button. The Robber cannot call a vote.
+- Calling the vote pauses the game: the 30-second turn timer freezes with its remaining time, and no moves are accepted until the vote resolves.
+- One vote may be active at a time. Once the Mole has been expelled (`mole_expelled == true`), no further votes can be called.
+
+### 20.4 Voting
+
+- All players currently in the cop turn order are eligible to cast one ballot (including the Mole). Expelled players cannot vote.
+- Each voter has 60 seconds. Bots cast a uniformly random eligible ballot (excluding themselves) on the next idle frame after the vote opens.
+- Voters can change their ballot any time before resolution.
+- Resolution fires either when all eligible voters have cast or when the 60-second deadline elapses.
+
+### 20.5 Resolving the vote
+
+- Strict-majority rule: exactly one candidate must have strictly more votes than every other candidate.
+- Ties at the top, or zero votes cast, resolve to **no-majority** — no expulsion, the game resumes.
+- A successful expulsion removes the player from `Game.cops` (preserving order), appends them to `Game.expelled_players`, and advances `current_turn` past them if they held it.
+- Expelled players stay connected — they continue to receive `gameUpdated` broadcasts and can spectate, but can't move or vote in any future vote.
+
+### 20.6 Robber exposure after expelling the Mole
+
+- If the resolved vote expelled the actual Mole, the server sets `robber_exposed_until_round = round + 2`.
+- The Robber's location is visible to all peers while `round <= robber_exposed_until_round` (in addition to the static `EXPOSURE_ROUNDS` and the finished-game reveal).
+- If the vote expelled a non-Mole, no exposure window opens and the cops may call another vote later.
+
+### 20.7 Replay
+
+- The move log records two new action types: `MoleVoteOpenAction { caller, deadline_ms }` and `MoleVoteCloseAction { result, expelled, votes, was_mole }`, interleaved by timestamp with `MoveAction` entries.
+- The replay engine applies them in order so the open-vote modal, the expulsion, and the post-expulsion exposure window all reproduce automatically.
+
