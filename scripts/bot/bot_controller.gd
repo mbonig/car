@@ -6,6 +6,9 @@ class_name BotController extends Node
 ##   - Play move (§7.2): Dijkstra to Robber's actual location, take first edge.
 ##
 ## Bots are never the Robber (§7).
+## Bots are never the Mole (openspec/specs/mole-role).
+## Bots never call a mole vote; when one is open, they cast a uniformly random
+## ballot among eligible cops (excluding themselves).
 ##
 ## Triggered via ServerGame after every successful move resolution: if the
 ## next current_turn belongs to a bot, the controller calls take_bot_turn
@@ -52,3 +55,29 @@ func take_bot_turn(bot_name: String) -> void:
 			target = path[1]
 
 	server_game.resolve_move(bot_name, target)
+
+
+# Casts a uniformly random ballot for `bot_name` if a mole vote is open and
+# the bot hasn't voted yet. Excludes self from candidates so bots don't
+# self-incriminate (a reasonable cop heuristic).
+func cast_bot_vote(bot_name: String) -> void:
+	if server_game == null:
+		return
+	var g: GameRecord = server_game.game
+	if g == null or g.mole_vote == null:
+		return
+	if g.is_expelled(bot_name):
+		return
+	if (g.mole_vote.votes as Dictionary).has(bot_name):
+		return
+	var bot: GamePlayer = server_game.get_player(bot_name)
+	if bot == null or not bot.is_bot:
+		return
+	var candidates: Array = []
+	for c in g.cops:
+		if c != bot_name:
+			candidates.append(c)
+	if candidates.is_empty():
+		return
+	var target: String = candidates[randi() % candidates.size()]
+	server_game.handle_cast_mole_vote(bot_name, target)

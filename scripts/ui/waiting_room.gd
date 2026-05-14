@@ -9,6 +9,11 @@ class_name WaitingRoom extends Control
 @onready var _start_btn: Button = $Panel/Margin/VBox/Bottom/StartBtn
 @onready var _leave_btn: Button = $Panel/Margin/VBox/Bottom/LeaveBtn
 @onready var _status: Label = $Panel/Margin/VBox/Status
+@onready var _mole_toggle: CheckBox = $Panel/Margin/VBox/MoleToggle
+
+# Suppress the toggled signal while we sync the checkbox state from the server
+# so the local UI mirror doesn't echo a redundant RPC right back.
+var _syncing_mole_toggle: bool = false
 
 var _game: Dictionary = {}
 var _players: Dictionary = {}
@@ -29,6 +34,7 @@ func _ready() -> void:
 	_add_bot_btn.pressed.connect(_on_add_bot)
 	_start_btn.pressed.connect(_on_start)
 	_leave_btn.pressed.connect(_on_leave)
+	_mole_toggle.toggled.connect(_on_mole_toggle)
 	ClientNet.game_updated_signal.connect(_on_game_updated)
 	ClientNet.player_added_signal.connect(_on_player_added)
 	ClientNet.player_removed_signal.connect(_on_player_removed)
@@ -90,6 +96,15 @@ func _refresh() -> void:
 	_balance.text = Const.balance_hint(_players.size())
 	_add_bot_btn.disabled = not is_creator
 	_start_btn.disabled = (not is_creator) or (_players.size() < Const.MIN_PLAYERS) or (_warm_state != "ready") or (not ClientNet.connected)
+	# Mole toggle: visible to everyone, interactive only for the creator, and
+	# only when at least 3 humans are in the game. The server is authoritative
+	# on the gate — the UI is a mirror.
+	var humans: int = _human_count()
+	var mole_enabled_state: bool = bool(_game.get("mole_enabled", false))
+	_syncing_mole_toggle = true
+	_mole_toggle.button_pressed = mole_enabled_state
+	_syncing_mole_toggle = false
+	_mole_toggle.disabled = (not is_creator) or humans < Const.MIN_PLAYERS
 	# Surface the connection status when the server isn't ready yet. The
 	# label is otherwise used for error/report acks, so only overwrite while
 	# we're actively waiting on a server. During a lobby→game-task handoff
@@ -134,6 +149,21 @@ func _on_kicked_from_game(g_id: String) -> void:
 
 func _on_add_bot() -> void:
 	ClientNet.send_add_bot(game_id)
+
+
+func _on_mole_toggle(pressed: bool) -> void:
+	if _syncing_mole_toggle:
+		return
+	ClientNet.send_set_mole_enabled(game_id, pressed)
+
+
+func _human_count() -> int:
+	var n: int = 0
+	for name in _players:
+		var p: Dictionary = _players[name]
+		if not bool(p.get("is_bot", false)):
+			n += 1
+	return n
 
 
 func _on_start() -> void:

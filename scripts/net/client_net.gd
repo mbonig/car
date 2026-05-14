@@ -23,6 +23,7 @@ signal report_ack_signal(report_id: String, ok: bool, message: String)
 signal highlighter_updated_signal(player_name: String, world_pos: Vector2)
 signal warm_status_signal(game_id: String, state: String, message: String)
 signal kicked_from_game_signal(game_id: String)
+signal mole_vote_resolved_signal(game_id: String, result: String, expelled: String, votes: Dictionary, was_mole: bool)
 
 # Local cache: most-recent payloads per game so newly-arriving scenes can
 # read current state without re-RPCing.
@@ -128,6 +129,18 @@ func send_leave_game(game_id: String) -> void:
 
 func send_update_player_connection(game_id: String) -> void:
 	Net.update_player_connection.rpc_id(1, game_id)
+
+
+func send_set_mole_enabled(game_id: String, enabled: bool) -> void:
+	Net.set_mole_enabled.rpc_id(1, game_id, enabled)
+
+
+func send_call_mole_vote(game_id: String) -> void:
+	Net.call_mole_vote.rpc_id(1, game_id)
+
+
+func send_cast_mole_vote(game_id: String, target: String) -> void:
+	Net.cast_mole_vote.rpc_id(1, game_id, target)
 
 
 func send_request_replay(game_id: String) -> void:
@@ -237,6 +250,10 @@ func on_kicked_from_game(game_id: String) -> void:
 	games.erase(game_id)
 	warm_status_by_game.erase(game_id)
 	emit_signal("kicked_from_game_signal", game_id)
+
+
+func on_mole_vote_resolved(game_id: String, result: String, expelled: String, votes: Dictionary, was_mole: bool) -> void:
+	emit_signal("mole_vote_resolved_signal", game_id, result, expelled, votes, was_mole)
 
 
 # ─────────── Lobby → game-task handoff ───────────

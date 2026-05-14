@@ -17,6 +17,17 @@ const ERR_NOT_ADJACENT: String = "not_adjacent"
 const ERR_SAME_NODE: String = "same_node"
 const ERR_GAME_FINISHED: String = "game_finished"
 const ERR_NOT_PLAYING: String = "not_playing"
+const ERR_VOTE_OPEN: String = "vote_open"
+const ERR_EXPELLED: String = "expelled"
+
+# Reasons for rejecting a mole-vote call/cast (used by ServerGame error replies).
+const VOTE_OK: String = ""
+const VOTE_ERR_NOT_PLAYING: String = "vote_not_playing"
+const VOTE_ERR_NO_MOLE: String = "vote_no_mole"
+const VOTE_ERR_MOLE_FOUND: String = "vote_mole_found"
+const VOTE_ERR_ALREADY_OPEN: String = "vote_already_open"
+const VOTE_ERR_NOT_ELIGIBLE: String = "vote_not_eligible"
+const VOTE_ERR_BAD_TARGET: String = "vote_bad_target"
 
 
 # Result of apply_move: a Dictionary with keys
@@ -45,6 +56,14 @@ static func apply_move(
 		return result
 	if game.status != Const.STATUS_SETUP and game.status != Const.STATUS_PLAYING:
 		result.error = ERR_NOT_PLAYING
+		return result
+	# A pending mole vote pauses every move until it resolves
+	# (openspec/specs/mole-vote, "Move RPCs are rejected while a vote is open").
+	if game.mole_vote != null:
+		result.error = ERR_VOTE_OPEN
+		return result
+	if game.is_expelled(username):
+		result.error = ERR_EXPELLED
 		return result
 	if game.current_turn != username:
 		result.error = ERR_NOT_YOUR_TURN
@@ -134,6 +153,151 @@ static func apply_move(
 
 	result.ok = true
 	return result
+
+
+# Single source of truth for "is the Robber's location visible to non-Robber
+# recipients right now?" (openspec/specs/mole-vote). Combines the static
+# EXPOSURE_ROUNDS rule with the post-Mole-expulsion window (round counter
+# bounded by `robber_exposed_until_round`).
+static func is_robber_exposed(game: GameRecord) -> bool:
+	if game.status == Const.STATUS_FINISHED:
+		return true
+	if Const.is_exposure_round(game.round):
+		return true
+	if game.robber_exposed_until_round > 0 and game.round <= game.robber_exposed_until_round:
+		return true
+	return false
+
+
+# Returns "" if the caller may open a mole vote right now; otherwise a VOTE_ERR_*
+# code identifying why the call should be rejected (openspec/specs/mole-vote,
+# "Calling a mole vote" scenarios).
+static func is_mole_vote_callable(game: GameRecord, caller: String) -> String:
+	if game.status != Const.STATUS_PLAYING:
+		return VOTE_ERR_NOT_PLAYING
+	if not game.has_mole():
+		return VOTE_ERR_NO_MOLE
+	if game.mole_expelled:
+		return VOTE_ERR_MOLE_FOUND
+	if game.mole_vote != null:
+		return VOTE_ERR_ALREADY_OPEN
+	# Caller must be a cop in the current turn order. The Robber can never call
+	# a vote; an expelled player is no longer in `cops`.
+	if caller == game.robber:
+		return VOTE_ERR_NOT_ELIGIBLE
+	var in_cops := false
+	for c in game.cops:
+		if c == caller:
+			in_cops = true
+			break
+	if not in_cops:
+		return VOTE_ERR_NOT_ELIGIBLE
+	return VOTE_OK
+
+
+# Returns "" if `voter` may cast a ballot for `target`; otherwise a VOTE_ERR_*
+# code. Caller is expected to have already checked that a vote is open.
+static func can_cast_mole_vote(game: GameRecord, voter: String, target: String) -> String:
+	if game.mole_vote == null:
+		return VOTE_ERR_NOT_PLAYING
+	if voter == game.robber:
+		return VOTE_ERR_NOT_ELIGIBLE
+	var voter_in_cops := false
+	for c in game.cops:
+		if c == voter:
+			voter_in_cops = true
+			break
+	if not voter_in_cops:
+		return VOTE_ERR_NOT_ELIGIBLE
+	# Target must be a current-cop-order player (not the Robber, not expelled,
+	# not a stranger).
+	var target_in_cops := false
+	for c in game.cops:
+		if c == target:
+			target_in_cops = true
+			break
+	if not target_in_cops:
+		return VOTE_ERR_BAD_TARGET
+	return VOTE_OK
+
+
+# Tally the vote. Returns a Dictionary with:
+#   result:   VoteAction.RESULT_EXPELLED | RESULT_NO_MAJORITY
+#   expelled: target username (or "" on no-majority)
+#   was_mole: bool
+# Strict-majority rule: exactly one candidate has strictly more votes than
+# every other candidate. Ties and empty ballots resolve to no-majority.
+static func tally_mole_vote(game: GameRecord) -> Dictionary:
+	var out := {
+		"result": VoteAction.RESULT_NO_MAJORITY,
+		"expelled": "",
+		"was_mole": false,
+	}
+	if game.mole_vote == null:
+		return out
+	var counts: Dictionary = {}
+	for voter in (game.mole_vote.votes as Dictionary):
+		var target: String = String((game.mole_vote.votes as Dictionary)[voter])
+		counts[target] = int(counts.get(target, 0)) + 1
+	if counts.is_empty():
+		return out
+	var top_count: int = -1
+	var top_target: String = ""
+	var tied: bool = false
+	for k in counts:
+		var c: int = int(counts[k])
+		if c > top_count:
+			top_count = c
+			top_target = k
+			tied = false
+		elif c == top_count:
+			tied = true
+	if tied:
+		return out
+	out["result"] = VoteAction.RESULT_EXPELLED
+	out["expelled"] = top_target
+	out["was_mole"] = (top_target == game.mole)
+	return out
+
+
+# Applies an expulsion to the game in-place: appends to expelled_players,
+# removes from cops, and advances current_turn off the expelled player if
+# necessary. No-op if the player is already expelled or not in cops.
+static func expel_player(game: GameRecord, username: String) -> void:
+	if username == "":
+		return
+	if game.is_expelled(username):
+		return
+	# Compute who's next in the ORIGINAL order — only needed if the expelled
+	# player happens to hold current_turn. Walking from the expelled index
+	# forward and skipping `username` preserves the spec's "next non-expelled
+	# player in cop order" guarantee.
+	var advance_turn: bool = (game.current_turn == username)
+	var next_after_expelled: String = ""
+	if advance_turn:
+		var order: PackedStringArray = game.turn_order()
+		var idx: int = -1
+		for i in order.size():
+			if order[i] == username:
+				idx = i
+				break
+		if idx >= 0 and order.size() > 1:
+			var step: int = 1
+			while step < order.size():
+				var candidate: String = order[(idx + step) % order.size()]
+				if candidate != username:
+					next_after_expelled = candidate
+					break
+				step += 1
+	# Remove from cops, preserving order.
+	var new_cops := PackedStringArray()
+	for c in game.cops:
+		if c != username:
+			new_cops.append(c)
+	game.cops = new_cops
+	game.expelled_players.append(username)
+	if advance_turn and next_after_expelled != "":
+		game.current_turn = next_after_expelled
 
 
 static func _find_player(players: Array, username: String) -> GamePlayer:

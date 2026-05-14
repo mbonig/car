@@ -34,6 +34,10 @@ One player is the **Robber**, hiding on a graph of interconnected nodes. Everyon
 
 Bot Cops use Dijkstra to chase the Robber's true position one edge at a time. They're a useful filler when you don't have enough humans, but they play optimally — three human Cops will usually do better than three bots.
 
+### Optional: the Mole
+
+Games with 3+ humans can enable an **Enable Mole** toggle in the Waiting Room. When on, one cop is secretly assigned the Mole role — only the Robber and the Mole know who they are. The Mole moves like a cop but wants the Robber to survive. At any time during play, a cop can **call a mole vote** that pauses the game; if the cops correctly expel the Mole, the Robber's location is publicly revealed for the next two Robber moves. See [`GAME_SPEC.md`](GAME_SPEC.md) §20 for the full rules.
+
 ---
 
 ## Download & run

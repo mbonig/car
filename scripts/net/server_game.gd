@@ -8,12 +8,15 @@ signal finished
 
 var game: GameRecord
 var players: Array = [] # Array[GamePlayer]
-var moves: Array = [] # Array[MoveAction] (full log, replay source)
+var moves: Array = [] # Array[MoveAction|VoteAction] (full log, replay source)
 var connected_peers: Array = [] # peer_ids that should receive broadcasts
 var turn_deadline_unix_ms: int = 0
 var _turn_timer: Timer
+var _vote_timer: Timer
 var _bot: BotController
 var voice: VoiceRelay  # spec §18 — covers waiting room and gameplay
+
+const MOLE_VOTE_SECONDS: float = 60.0
 
 
 func _ready() -> void:
@@ -21,6 +24,10 @@ func _ready() -> void:
 	_turn_timer.one_shot = true
 	add_child(_turn_timer)
 	_turn_timer.timeout.connect(_on_turn_timeout)
+	_vote_timer = Timer.new()
+	_vote_timer.one_shot = true
+	add_child(_vote_timer)
+	_vote_timer.timeout.connect(_on_vote_timeout)
 	_bot = BotController.new(self)
 	add_child(_bot)
 	voice = VoiceRelay.new()
@@ -107,6 +114,151 @@ func resolve_move(username: String, target_id: String) -> Dictionary:
 	return result
 
 
+# ───── Mole vote (openspec/specs/mole-vote) ─────
+
+func handle_call_mole_vote(caller: String) -> void:
+	var why: String = GameLogic.is_mole_vote_callable(game, caller)
+	if why != GameLogic.VOTE_OK:
+		_send_error_to(caller, why, "Cannot call a mole vote right now.")
+		return
+	# Pause the move turn timer; capture remaining time so resolution can
+	# resume it (openspec/specs/mole-vote, "Move RPCs are rejected while a
+	# vote is open"; design.md Q3: pause-and-resume with remaining intact).
+	_pause_turn_timer()
+	var now_ms: int = int(Time.get_unix_time_from_system() * 1000.0)
+	var deadline: int = now_ms + int(MOLE_VOTE_SECONDS * 1000.0)
+	game.mole_vote = MoleVoteState.make(caller, deadline)
+	# Persist the open event into the move log for replay.
+	var open_action: VoteAction = VoteAction.make_open(now_ms, caller, deadline)
+	moves.append(open_action)
+	ServerStore.append_action(game.id, open_action)
+	ServerStore.save_game(game, players)
+	_broadcast_state()
+	# Wall-clock timer; uses Godot's idle frame scheduler so we don't busy-loop.
+	_vote_timer.start(MOLE_VOTE_SECONDS)
+	# Kick bot cops so they cast their ballot promptly.
+	_dispatch_bot_votes()
+
+
+func handle_cast_mole_vote(voter: String, target: String) -> void:
+	if game.mole_vote == null:
+		_send_error_to(voter, GameLogic.VOTE_ERR_NOT_PLAYING, "No vote is currently open.")
+		return
+	var why: String = GameLogic.can_cast_mole_vote(game, voter, target)
+	if why != GameLogic.VOTE_OK:
+		_send_error_to(voter, why, "Vote rejected.")
+		return
+	if game.is_expelled(voter):
+		_send_error_to(voter, GameLogic.ERR_EXPELLED, "You have been expelled.")
+		return
+	(game.mole_vote.votes as Dictionary)[voter] = target
+	if _all_eligible_voters_cast():
+		_resolve_mole_vote()
+		return
+	_broadcast_state()
+
+
+# Server-side 60-second timeout. Public via _on_vote_timeout so signal wiring
+# stays in _ready.
+func _on_vote_timeout() -> void:
+	if game.mole_vote == null:
+		return
+	_resolve_mole_vote()
+
+
+func _resolve_mole_vote() -> void:
+	if game.mole_vote == null:
+		return
+	_vote_timer.stop()
+	var tally: Dictionary = GameLogic.tally_mole_vote(game)
+	var result: String = String(tally["result"])
+	var expelled: String = String(tally["expelled"])
+	var was_mole: bool = bool(tally["was_mole"])
+	var votes_snapshot: Dictionary = (game.mole_vote.votes as Dictionary).duplicate()
+	# Close the vote BEFORE expulsion so the expel helper's turn-order update
+	# sees the vote already gone — keeps state transitions monotonic.
+	game.mole_vote = null
+	if result == VoteAction.RESULT_EXPELLED and expelled != "":
+		GameLogic.expel_player(game, expelled)
+		if was_mole:
+			# openspec/specs/mole-vote: expose the Robber for the next 2 Robber
+			# moves. round counter ticks on each Robber turn (see GAME_SPEC §4.3).
+			game.mole_expelled = true
+			game.robber_exposed_until_round = max(
+				game.robber_exposed_until_round,
+				game.round + 2,
+			)
+	var now_ms: int = int(Time.get_unix_time_from_system() * 1000.0)
+	var close_action: VoteAction = VoteAction.make_close(now_ms, result, expelled, votes_snapshot, was_mole)
+	moves.append(close_action)
+	ServerStore.append_action(game.id, close_action)
+	ServerStore.save_game(game, players)
+	# Resume the paused turn timer with original remaining time.
+	_resume_turn_timer()
+	_broadcast_state()
+	# Targeted close RPC so clients can show a banner without re-parsing
+	# game state.
+	for peer_id in connected_peers:
+		Net.mole_vote_resolved.rpc_id(peer_id, game.id, result, expelled, votes_snapshot, was_mole)
+	# If the next turn is a bot's (because we just expelled the previous turn
+	# holder), get them moving.
+	if game.status != Const.STATUS_FINISHED:
+		var next_player: GamePlayer = get_player(game.current_turn)
+		if next_player != null and next_player.is_bot:
+			_bot.call_deferred("take_bot_turn", next_player.player_name)
+
+
+func _all_eligible_voters_cast() -> bool:
+	if game.mole_vote == null:
+		return false
+	for c in game.cops:
+		if not (game.mole_vote.votes as Dictionary).has(c):
+			return false
+	return true
+
+
+# Asks the bot controller to dispatch every cop bot's ballot. Idempotent —
+# bots that have already voted are skipped at the call site.
+func _dispatch_bot_votes() -> void:
+	if game.mole_vote == null:
+		return
+	for c in game.cops:
+		var p: GamePlayer = get_player(c)
+		if p != null and p.is_bot:
+			_bot.call_deferred("cast_bot_vote", c)
+
+
+func _pause_turn_timer() -> void:
+	if _turn_timer.is_stopped():
+		game.turn_timer_paused_ms = 0
+		return
+	# Capture remaining time so we can resume exactly where we paused.
+	var remaining_s: float = _turn_timer.time_left
+	_turn_timer.stop()
+	game.turn_timer_paused_ms = int(remaining_s * 1000.0)
+	turn_deadline_unix_ms = 0
+
+
+func _resume_turn_timer() -> void:
+	if game.status == Const.STATUS_FINISHED:
+		return
+	var remaining_ms: int = game.turn_timer_paused_ms
+	game.turn_timer_paused_ms = 0
+	if remaining_ms <= 0:
+		# No prior timer to resume — start a fresh one for whoever's turn it is.
+		_start_turn_timer()
+		return
+	var secs: float = max(0.05, remaining_ms / 1000.0)
+	turn_deadline_unix_ms = int(Time.get_unix_time_from_system() * 1000.0) + remaining_ms
+	_turn_timer.start(secs)
+
+
+func _send_error_to(username: String, code: String, message: String) -> void:
+	var peer_id: int = ServerLobby.peer_for_username(username)
+	if peer_id != 0:
+		Net.error_msg.rpc_id(peer_id, code, message)
+
+
 func _broadcast_state() -> void:
 	for peer_id in connected_peers:
 		var rec_username := ServerLobby.username_for_peer(peer_id)
@@ -115,13 +267,17 @@ func _broadcast_state() -> void:
 		if game.status == Const.STATUS_FINISHED:
 			robber_actions = _robber_only_moves()
 		var game_view := ViewFilter.filter_game(game, rec_username, robber_actions)
+		ViewFilter.assert_payload_safe(game_view, rec_username, game)
 		Net.game_updated.rpc_id(peer_id, game.id, game_view)
 		# player_updated for each player whose state may have changed (broadcast all)
 		for p in players:
 			var pv := ViewFilter.filter_player(p, rec_username, game)
 			Net.player_updated.rpc_id(peer_id, game.id, pv)
 	# Broadcast turn_started (no hidden info, plain broadcast to game members)
-	if game.status != Const.STATUS_FINISHED:
+	# Skip the turn-start broadcast while a mole vote is pausing the game so
+	# clients don't restart their countdown UI mid-pause; resolution will fire
+	# a fresh turn_started with the resumed deadline.
+	if game.status != Const.STATUS_FINISHED and game.mole_vote == null:
 		for peer_id in connected_peers:
 			Net.turn_started.rpc_id(peer_id, game.id, game.current_turn, turn_deadline_unix_ms)
 
@@ -163,11 +319,12 @@ func emit_initial_state_to(peer_id: int) -> void:
 	if game.status == Const.STATUS_FINISHED:
 		robber_actions = _robber_only_moves()
 	var gv := ViewFilter.filter_game(game, rec_username, robber_actions)
+	ViewFilter.assert_payload_safe(gv, rec_username, game)
 	Net.game_updated.rpc_id(peer_id, game.id, gv)
 	for p in players:
 		var pv := ViewFilter.filter_player(p, rec_username, game)
 		Net.player_updated.rpc_id(peer_id, game.id, pv)
-	if game.status != Const.STATUS_FINISHED:
+	if game.status != Const.STATUS_FINISHED and game.mole_vote == null:
 		Net.turn_started.rpc_id(peer_id, game.id, game.current_turn, turn_deadline_unix_ms)
 
 

@@ -47,8 +47,14 @@ func _ready() -> void:
 func load_replay(game_record_dict: Dictionary, moves_array: Array) -> void:
 	_snapshot = GameRecord.from_dict(game_record_dict)
 	_moves.clear()
+	# Heterogeneous log: MoveAction and VoteAction. Dispatch on `_type`.
 	for m in moves_array:
-		_moves.append(MoveAction.from_dict(m))
+		if typeof(m) != TYPE_DICTIONARY:
+			continue
+		if VoteAction.is_vote_dict(m):
+			_moves.append(VoteAction.from_dict(m))
+		else:
+			_moves.append(MoveAction.from_dict(m))
 	# Always render as the Robber so the Robber's location is visible at every step.
 	_viewer = _snapshot.robber
 	_slider.min_value = 0
@@ -89,10 +95,15 @@ func _rebuild_to_step(target_step: int) -> void:
 		var r := GamePlayer.new()
 		r.player_name = _state.robber
 		_state_players.append(r)
-	# Apply moves up to target_step.
+	# Apply moves up to target_step. VoteAction entries get applied by hand;
+	# MoveAction entries route through the same engine the server uses.
 	for i in target_step:
-		var m: MoveAction = _moves[i]
-		GameLogic.apply_move(_state, _state_players, m.username, m.location)
+		var entry: Resource = _moves[i]
+		if entry is VoteAction:
+			_apply_vote_action(entry as VoteAction)
+		elif entry is MoveAction:
+			var m: MoveAction = entry
+			GameLogic.apply_move(_state, _state_players, m.username, m.location)
 	_step = target_step
 	if _map_view.get_map() == null:
 		var gm := GameMap.new()
@@ -216,6 +227,25 @@ func _on_next() -> void:
 
 func _on_back() -> void:
 	Transitions.go("res://scenes/menu/main_menu.tscn")
+
+
+# Apply a single VoteAction to the replay state. Open sets mole_vote; Close
+# tallies (using the persisted ballots), expels if applicable, and applies
+# the exposure window — same machinery the live server uses, so replays match.
+func _apply_vote_action(va: VoteAction) -> void:
+	if va.kind == VoteAction.KIND_OPEN:
+		_state.mole_vote = MoleVoteState.make(va.caller, va.deadline_ms)
+		return
+	if va.kind == VoteAction.KIND_CLOSE:
+		_state.mole_vote = null
+		if va.result == VoteAction.RESULT_EXPELLED and va.expelled != "":
+			GameLogic.expel_player(_state, va.expelled)
+			if va.was_mole:
+				_state.mole_expelled = true
+				_state.robber_exposed_until_round = max(
+					_state.robber_exposed_until_round,
+					_state.round + 2,
+				)
 
 
 func _on_player_name_hovered(name: String, is_hovered: bool) -> void:
